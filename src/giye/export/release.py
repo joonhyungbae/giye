@@ -2468,7 +2468,7 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
     ]
     software = {
         "identifier": settings.repository_url,
-        "relation": "isSupplementTo",
+        "relation": "isCompiledBy",  # DataCite: the dataset is compiled by this software
         "scheme": "url",
         "resource_type": "software",
     }
@@ -2498,10 +2498,10 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
         "language": "eng",
         "version": version,
         "related_identifiers": [software, site],
+        # Zenodo shows notes on the public record, so they hold only facts about the data.
         "notes": (
             "Dataset languages: eng/kor (English column names and documentation; Korean programme "
-            "and institution names). Replace creators[0].orcid before upload. Do not copy this "
-            "description into a Journal of Open Humanities Data paper; paraphrase it."
+            "and institution names)."
         ),
     }
     if not record["publication_date"]:
