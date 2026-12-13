@@ -144,10 +144,16 @@ key is absent and the site states no maintenance schedule.
 A list, oldest first: the version history. `version` comes from `[publish] dataset_version`
 (default `0.2`, the production label). `content_digest` is the sha256 of the published
 content (artists, activities, links, collaborations, background, frames, stubs, redirects)
-with the build stamp removed. Publish reads the existing file, keeps every row as it is, and
-appends a row only when the version string or the content digest differs from the last row.
-So `released_at` is the UTC date the content first appeared, and a weekly rebuild of an
-unchanged ledger leaves the file unchanged. `id` is a uuid5 of `site-version`, the label and
+with the build stamp removed. Publish reads the existing file and appends a row only when
+the version string or the content digest differs from the last row. Each version string and
+date has one row (rule V-DAY): new content on a day that already has a row of the same
+version replaces that row, and a history written before the rule is folded to the last row
+of each version and day. Why: a citation names `v<version> of <released_at>`, and two rows
+with the same pair would make one citation point at two contents. So `released_at` is the
+UTC date the content first appeared (for a day with several builds, the content that stood
+at the end of that day), and a weekly rebuild of an unchanged ledger leaves the file
+unchanged. The site's "last refresh" is `coverage.json` `generated_at`, the time of the
+latest build, which may be later than the newest `released_at`. `id` is a uuid5 of `site-version`, the label and
 the digest. `doi` is null until a release sets one. `artist_count` is the published people.
 `notes` includes the build timestamp of the build that added the row. Why: one version label
 covers every weekly rebuild, so only the release date tells a reader which content a

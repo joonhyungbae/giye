@@ -974,3 +974,33 @@ def test_version_history_is_appended_and_citations_name_the_snapshot(tmp_path: P
     assert history[1]["id"] != history[0]["id"]
     cite = json.loads((cfg.site / "citations.json").read_text(encoding="utf-8"))
     assert f"Dataset v0.2 of {later.date().isoformat()}" in cite["artists"][0]["apa"]
+
+
+def test_version_history_keeps_one_row_per_version_and_day(tmp_path: Path):
+    """Rule V-DAY: a citation names version and date, so each pair has one row.
+
+    New content on the day already published replaces that day's row, and a
+    history written before the rule is folded to the last row of each day.
+    """
+    from giye.publish.snapshot import _version_history
+
+    path = tmp_path / "dataset_versions.json"
+    rows = [
+        {"id": "a", "version": "0.2", "released_at": "2026-01-15", "content_digest": "d1", "artist_count": 3},
+        {"id": "b", "version": "0.2", "released_at": "2026-01-15", "content_digest": "d2", "artist_count": 2},
+        {"id": "c", "version": "0.2", "released_at": "2026-01-16", "content_digest": "d3", "artist_count": 2},
+    ]
+    path.write_text(json.dumps(rows), encoding="utf-8")
+
+    history, current = _version_history(path, "0.2", "d3", "2026-01-17", "stamp", 1, 2)
+    assert [row["id"] for row in history] == ["b", "c"]
+    assert current["id"] == "c"
+
+    history, current = _version_history(path, "0.2", "d4", "2026-01-16", "stamp", 1, 4)
+    assert [row["id"] for row in history[:-1]] == ["b"]
+    assert current["content_digest"] == "d4" and current["released_at"] == "2026-01-16"
+    assert history[-1] is current
+
+    history, current = _version_history(path, "0.3", "d4", "2026-01-16", "stamp", 1, 4)
+    assert [row["content_digest"] for row in history] == ["d2", "d3", "d4"]
+    assert current["version"] == "0.3"

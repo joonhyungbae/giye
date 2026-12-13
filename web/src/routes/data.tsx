@@ -147,6 +147,27 @@ function DataPage() {
               ))}
             </tbody>
           </table>
+          {/* Why: one version number covers every rebuild, so readers need the rule
+              that tells the rows apart (docs/SNAPSHOT.md, rule V-DAY). */}
+          <div className="mt-5 max-w-xl space-y-2 text-xs leading-6 text-muted-foreground">
+            <p>
+              {t(
+                "버전 번호 하나에 여러 줄이 있을 수 있습니다. 공개된 기록이 바뀌면 새 줄이 생기고, 공개일은 그 내용이 처음 공개된 날입니다. 하루에 여러 번 바뀌면 그날의 마지막 내용 한 줄만 남습니다. 건수는 그때 공개된 사람 수이고, 같은 사람의 기록을 합치거나 숨김 요청을 반영하면 줄어들 수 있습니다.",
+                "One version number can have several rows. A row is added when the published records change, and its release date is the day that content first appeared. When the records change more than once in a day, only that day's last content is kept. The count is the number of people published at that time; it can fall when two records of one person are merged or a hide request is applied.",
+              )}
+            </p>
+            <p>
+              {t(
+                "인용에는 버전과 공개일을 함께 적습니다",
+                "A citation names the version and the release date",
+              )}
+              {versions[0] ? ` (v${versions[0].version} of ${versions[0].released_at})` : ""}.{" "}
+              {t(
+                "위의 마지막 갱신은 사이트를 마지막으로 다시 만든 시각입니다. 그 사이 기록이 바뀌지 않았으면 표에 새 줄이 생기지 않으므로, 마지막 갱신이 최신 공개일보다 늦을 수 있습니다.",
+                "The last refresh above is the time the site was last rebuilt. A rebuild with unchanged records adds no row, so the last refresh can be later than the newest release date.",
+              )}
+            </p>
+          </div>
         </div>
       </section>
 

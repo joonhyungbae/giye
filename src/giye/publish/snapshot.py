@@ -464,6 +464,11 @@ def _content_digest(content: dict, stamp: str) -> str:
     return hashlib.sha256(text.replace(stamp, "").encode("utf-8")).hexdigest()
 
 
+def _version_day(row: dict) -> tuple[object, object]:
+    """The part of a version row a citation names: version string and release date."""
+    return row.get("version"), row.get("released_at")
+
+
 def _version_history(
     path: Path, version: str, digest: str, today: str, stamp: str, active: int, n_artists: int
 ) -> tuple[list[dict], dict]:
@@ -476,14 +481,30 @@ def _version_history(
     names; the row's ``released_at`` is the date that content first appeared,
     so the history records what each citation pointed at. The id is stable
     for one version string and one content.
+
+    One row per version string and date (rule V-DAY). A citation names
+    ``v<version> of <released_at>``, so two rows with the same version and
+    date would make one citation point at two contents. When the content
+    changes again on the day it was published, the day's row is replaced by
+    the newer content; the citation then names what stood at the end of that
+    day. Rows written before this rule are folded the same way (the last row
+    of each version and date is kept).
     """
-    previous: list[dict] = []
+    loaded_rows: list[dict] = []
     if path.exists():
         loaded = json.loads(path.read_text(encoding="utf-8"))
-        previous = [row for row in loaded if isinstance(row, dict)] if isinstance(loaded, list) else []
+        loaded_rows = [row for row in loaded if isinstance(row, dict)] if isinstance(loaded, list) else []
+    previous: list[dict] = []
+    for row in loaded_rows:
+        if previous and _version_day(previous[-1]) == _version_day(row):
+            previous[-1] = row
+        else:
+            previous.append(row)
     last = previous[-1] if previous else None
     if last and last.get("version") == version and last.get("content_digest") == digest:
         return previous, last
+    if last and _version_day(last) == (version, today):
+        previous = previous[:-1]
     row = {
         "id": mint_id(f"site-version\x1f{version}\x1f{digest}"),
         "version": version,
