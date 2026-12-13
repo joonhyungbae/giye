@@ -85,7 +85,7 @@ k = 10
 # for people with a CV row. The join uses the private ledger id and does not write it.
 ipw_path = "work/record_depth/ipw.csv"
 # Written from research/record-depth/out/bias.json of the run that made ipw.csv (refitted 2026-12-14 on the published population).
-ipw_method = "The weights come from a logistic model of having extracted CV rows (record depth 4) on programme membership, entry cohort, team, Korean-named and host region. The fitted probability is clipped to [0.05, 0.95]; the weight is the marginal share of CV-extracted people divided by that probability. The model was fitted on the 569 people with extracted CV rows; the 563 of them who have a row in activities.csv carry the weight, and the other six have CV rows only in sections the release leaves out. Weighted balance is imperfect: 8 covariates keep an absolute standardised mean difference of at least 0.1."
+ipw_method = "The weights come from a logistic model of having extracted CV rows (record depth 4) on programme membership, entry cohort, team, Korean-named and host region. The fitted probability is clipped to [0.05, 0.95]; the weight is the marginal share of CV-extracted people divided by that probability. The model was fitted on the 569 people with extracted CV rows; the 563 of them who have a row in activities.csv carry the weight, and the other six have no publishable CV row. Weighted balance is imperfect: 8 covariates keep an absolute standardised mean difference of at least 0.1."
 # Counts of the author's judgements that the data paper reports (scripts/judgement_summary.py
 # writes the file before a build). The builder copies it into stats.json under `judgements`.
 judgements_path = "work/release/judgements.json"
