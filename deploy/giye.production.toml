@@ -89,6 +89,6 @@ ipw_method = "The weights come from a logistic model of having extracted CV rows
 creator_family = "Bae"
 creator_given = "Joonhyung"
 creator_affiliation = "KAIST"
-creator_orcid = ""
+creator_orcid = "0000-0001-5933-4302"
 repository_url = "https://github.com/joonhyungbae/giye"
 site_url = "https://giye.org"
