@@ -2149,15 +2149,17 @@ by request are in no file. There is no cap on how many activities one
 person has. The roster is the population. A CV adds detail. It does not
 admit anyone.
 
-The roster itself is published on {host}, person by person, where a person
-hidden by request becomes a nameless tombstone. The request files carry the
-same roster as rows, with the per-person source URL and collection date.
+The roster itself is published on {host}, person by person. The entry of a
+person hidden by request keeps its identifier and shows no name. The request
+files carry the same roster as rows, with the per-person source URL and
+collection date.
 
 ## How it was collected
 
 No participants were recruited and nobody was contacted. The rows are
-information that programmes and artists published themselves: roster pages,
-catalogues, press releases, and CVs the person published. robots.txt is
+published information: roster pages, catalogues, press releases, and CVs
+published online by the person or, for some, by a gallery or institution
+that presents them. robots.txt is
 respected. Platforms whose terms forbid collection are not fetched. A fact
 without a source URL and a collection date is not published.
 
@@ -2165,7 +2167,7 @@ without a source URL and a collection date is not published.
 
 | File | Where | What a row is |
 |---|---|---|
-| `programmes.csv` | open | One admitted programme: names, years, the F2 sentence, eligibility, source, operator credit. |
+| `programmes.csv` | open | One admitted programme: names, years, how participants are selected (in the language recorded), the verdict, source, organiser credit. |
 | `edition_year.csv` | open | First-timers by programme and year. Edition size is not a column value. |
 | `entry_generation.csv` | open | Field-entry generation by programme. |
 | `activity_kind_year.csv` | open | CV activity rows by kind and year. |
@@ -2176,7 +2178,7 @@ without a source URL and a collection date is not published.
 | `roster_facts.csv` | request | One published person in one admitted roster edition: `gy_id`, programme, year, source URL, collection date, and `staff` (whether the person's role in that edition was a staff role). |
 | `roster_names.csv` | request | `gy_id`, Korean name, English name, aliases. |
 | `people.csv` | request | One person under {code}. No name and no `gy_id`.{weight_cell} |
-| `activities.csv` | request | Activity-channel rows under the same code. No title and no source URL. |
+| `activities.csv` | request | Activity rows (CV rows and roster appearances) under the same code. No title and no source URL. |
 
 CSV files are UTF-8, with a header and no index column. Column names are
 snake_case. Dates are `YYYY-MM-DD`. `CODEBOOK.md` defines every column of
@@ -2241,13 +2243,14 @@ about the Korean media art field. It was not collected to train a model.
 The open record has programme, institution and aggregate tables only. It
 does not contain roster rows, names, `gy_id` values or CV rows. In the
 request files, `people.csv` and `activities.csv` carry no names and no
-`gy_id`. `roster_facts.csv` and `roster_names.csv` carry `gy_id`. Background
-and hidden activity channels are not in the request activity file.{weight_composition}
+`gy_id`. `roster_facts.csv` and `roster_names.csv` carry `gy_id`. CV rows that
+rule K1 places outside the activity list (education, employment, teaching, press,
+scholarship and service) are not in the request activity file.{weight_composition}
 
 ### Preprocessing
 
 Derived values come from `giye normalize` and are read from `data/processed/`.
-This build does not edit the ledger. Entry year uses the earliest non-staff
+The build does not change the register's source files. Entry year uses the earliest non-staff
 roster year (R1–R2), in five-year bins anchored at 2000. Staff are counted on
 their roster rows and stay out of the entry tables. `roster_facts.csv` marks
 those rows in its `staff` column.
@@ -2264,7 +2267,7 @@ The open record is {_open_licence(settings).short}. The request files are not de
 not redistributed. The author provides them to one recipient under
 `DUA.md`. The pseudonym key is in neither set.
 
-Ledger version recorded on this build: `{ledger_version or "not recorded"}`.
+Version (git commit) of the register's source files recorded on this build: `{ledger_version or "not recorded"}`.
 
 ### Maintenance
 
@@ -2550,13 +2553,13 @@ By receiving the request files you agree:
 7. Contact. Requests and questions go to {host}/request.
 8. Security. You will store the files on an access-controlled device or an institutional server. You will not share them through a public cloud sharing link.
 9. Term. You will delete the files when the research ends or three years after you receive them, whichever comes first, and you will confirm the deletion to the provider in writing.
-10. Parties. The provider is {provider}, the person named in `CITATION.cff`. The recipient signs with their name, institution and country.
+10. Parties. The provider is {provider}, the person named in `CITATION.cff`. The recipient is the person named in the accepted request, with their institution and country.
 
 {commercial_clause}
 
 The request files contain names and career profiles of living people, assembled from many
 published facts. That is why they are not deposited. No participants were recruited and
-nobody was contacted. The information was published by programmes and by the people themselves.
+nobody was contacted. The information was published by programmes, by the people themselves or, for some CVs, by a gallery or institution that presents them.
 
 The author reviews every request. There is no automatic approval and no embargo.
 """

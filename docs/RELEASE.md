@@ -112,7 +112,9 @@ and a collection date, status empty, `PUBLISHED` or `STAGED`. People hidden by
 request are in no file.
 
 No participants were recruited and nobody was contacted. The rows are
-information programmes and artists published themselves.
+published information: roster pages, catalogues, press releases, and CVs
+published online by the person or, for some, by a gallery or institution
+that presents them.
 
 ## Open record
 
