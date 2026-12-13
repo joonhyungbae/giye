@@ -103,4 +103,6 @@ export const REQUEST_TYPE_LABEL: Record<string, [string, string]> = {
   hide: ["비공개 요청", "Hide request"],
   self: ["본인 CV·웹사이트 알리기", "Share my CV or website"],
   same: ["같은 사람입니다", "These records are one person"],
+  // The person-level files of a dataset release (the data-use agreement names this page).
+  data: ["연구용 자료 요청", "Request the research files"],
 };

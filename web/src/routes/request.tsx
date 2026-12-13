@@ -6,7 +6,7 @@ import { absoluteUrl, contactHref, pageTitle, site } from "@/config/site";
 import { submitRequest } from "@/lib/giye.functions";
 import { REQUEST_TYPE_LABEL, useLang } from "@/lib/i18n";
 
-const TYPES = ["add", "correct", "hide", "self", "same"] as const;
+const TYPES = ["add", "correct", "hide", "self", "same", "data"] as const;
 type Kind = (typeof TYPES)[number];
 type Search = { type?: Kind; artist?: string; other?: string };
 
@@ -249,18 +249,29 @@ function RequestPage() {
           </fieldset>
         ) : (
           <>
-            <div>
-              <label htmlFor="artist_id" className="label-caps">
-                {t("작가 ID (선택)", "Artist ID (optional)")}
-              </label>
-              <input
-                id="artist_id"
-                name="artist_id"
-                defaultValue={search.artist ?? ""}
-                placeholder="GY-000000"
-                className="mt-2 w-full border border-border bg-card px-2 py-2 font-mono"
-              />
-            </div>
+            {kind === "data" ? (
+              // A request for the person-level files of a dataset release. The data-use
+              // agreement in the open deposit sends researchers here and lists what to state.
+              <p className="text-sm leading-7 text-muted-foreground">
+                {t(
+                  "공개 자료에 들어 있는 이용 약관(DUA.md)을 먼저 읽어 주세요. 내용 칸에 이름, 소속, 국가, 연구 질문을 적고 약관을 읽었다고 적어 주세요. 저자가 요청을 하나씩 검토하고 이메일로 답합니다. 비영리 연구에만 제공합니다.",
+                  "Please read the data use agreement (DUA.md) in the open deposit first. In the message, give your name, institution and country, the research question, and say that you have read the agreement. The author reviews each request and replies by email. The files are for non-commercial research only.",
+                )}
+              </p>
+            ) : (
+              <div>
+                <label htmlFor="artist_id" className="label-caps">
+                  {t("작가 ID (선택)", "Artist ID (optional)")}
+                </label>
+                <input
+                  id="artist_id"
+                  name="artist_id"
+                  defaultValue={search.artist ?? ""}
+                  placeholder="GY-000000"
+                  className="mt-2 w-full border border-border bg-card px-2 py-2 font-mono"
+                />
+              </div>
+            )}
             <div>
               <label htmlFor="requester_email" className="label-caps">
                 {t("이메일", "Email")}

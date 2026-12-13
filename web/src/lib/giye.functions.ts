@@ -306,7 +306,7 @@ export const submitRequest = createServerFn({ method: "POST" })
   .inputValidator((d: unknown) =>
     z
       .object({
-        request_type: z.enum(["add", "correct", "hide", "self", "same"]),
+        request_type: z.enum(["add", "correct", "hide", "self", "same", "data"]),
         artist_id: z.string().optional().nullable(),
         other_id: z.string().optional().nullable(),
         requester_email: z.union([z.string().email(), z.literal("")]).default(""),
