@@ -58,7 +58,8 @@ report. Do not decide it yourself.
   bytes and private CV sections never released. Decided 2026-10-10: no commercial use of the restricted tier; the
   author reviews every access request personally (no automatic approval); no embargo; the open roster facts carry
   gy_id, programme, year and source URL but no names (names only in the restricted tier, so a later hide request can
-  still be honoured). Licence of the open tier: CC BY 4.0 unless the author chooses CC0.
+  still be honoured). Licence of the open tier: CC BY-NC 4.0 (author decision 2026-12-13: non-commercial
+  research use only; JOHD has published papers whose data are CC BY-NC).
 - The dataset paper describes the data (dataset-level validation) and cites the SoftwareX paper for the pipeline;
   it does not repeat that paper's audits as its own contribution.
 
