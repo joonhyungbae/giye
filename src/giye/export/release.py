@@ -30,8 +30,10 @@ true, a cell under ``k`` would carry a value, a suppressed cell is recoverable
 from another published aggregate or from a published total, ``people.csv`` or
 ``activities.csv`` holds a ledger name, ``gy_id``, URL or title, an open file
 holds a CV row, a person hidden by request appears anywhere in the release, an
-open file carries a published person's name token, or an open file has a
-person-level column or a ``GY-000000`` style id (REL-GEO).
+open file carries a published person's name token, an open file has a
+person-level column or a ``GY-000000`` style id (REL-GEO), or the file named by
+``[release] judgements_path`` is missing, is not a JSON object, or holds a
+person id, a ledger id or a pseudonym.
 """
 
 from __future__ import annotations
@@ -48,18 +50,20 @@ import shutil
 import subprocess
 import unicodedata
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
+from giye import __version__
 from giye.collect.frames import is_admitted
 from giye.config import Config, GiyeError, ReleaseSettings
 from giye.explore.rim import BIN_WIDTH, STAFF_ROLE, UNDATED, code_year, generation_of
 from giye.export.privacy import privacy_for
 from giye.ledger.io import read_csv, write_csv, write_text_atomic
 from giye.ledger.schemas import split_pipe
+from giye.normalize.gazetteer import KR_REGION
 from giye.normalize.kinds import KINDS
 from giye.normalize.rules import load_snippet_classes, published_ids, record_depth
 
@@ -112,6 +116,10 @@ CONCENTRATION = 0.90
 SUPPRESSED = "suppressed"
 BOUND = ">=90"
 PSEUDONYM_RE = re.compile(r"^ps[0-9a-f]{32}$")
+# The same token inside a longer string, and the id ``giye.ledger`` allocates
+# (``LED-`` and ten hex digits). Both are searched in the judgements file.
+PSEUDONYM_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])ps[0-9a-f]{32}(?![0-9A-Za-z])")
+LEDGER_ID_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])LED-[0-9a-f]{10}(?![0-9A-Za-z])")
 YEAR_RE = re.compile(r"^\d{4}$")
 CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -220,6 +228,29 @@ def _round_half_up(value: float) -> int:
     return math.floor(value + 0.5)
 
 
+def rounded_share(n: int, total: int) -> str:
+    """D4. Integer percent of the rounded count over the rounded group total, or "".
+
+    Why: counts are published rounded to 5. A percent taken from the exact
+    count over the exact total, printed next to those counts, lets a reader
+    solve for the exact total and then for a cell the table left out (two
+    published cells of 10 and 20 with shares 26 and 50 give a total of 38 and
+    an omitted cell of 9). A percent of ``round_to_5(n)`` over
+    ``round_to_5(total)`` is a function of numbers that are already rounded,
+    so it does not reveal an exact total (mock review of the deposit,
+    2026-12-14). A total that rounds to 0 has no percent: the result is ""
+    and the caller writes its own token.
+    """
+    rounded_total = round_to_5(total)
+    if rounded_total <= 0:
+        return ""
+    percent = _round_half_up(100 * round_to_5(n) / rounded_total)
+    # Rounding can lift a share under the 90% bound to 90 or more (13 of 15
+    # becomes 15 of 15). Such a figure would read as an exact share of a
+    # near-whole group, which D3 never prints, so it takes the bound too.
+    return BOUND if percent >= 100 * CONCENTRATION else str(percent)
+
+
 def _primary(cells: dict[tuple, Cell], k: int) -> None:
     """D1. A cell with fewer than ``k`` people is suppressed, not published as a count."""
     for cell in cells.values():
@@ -293,7 +324,8 @@ def apply_disclosure(
     published to suppressed, so this stops.
 
     Shares (D4) are written only when every cell of the group is published.
-    Otherwise the residual of the shares would recover a suppressed cell.
+    Otherwise the residual of the shares would recover a suppressed cell. A
+    share is computed from the rounded counts (``rounded_share``).
     """
     for _left, _right, measure in pairs:
         _sums_match(cells, _left, _right, measure)
@@ -341,6 +373,11 @@ def apply_disclosure(
 
 
 def _assign_shares(cells: dict[tuple, Cell], groups: Sequence[tuple[str, list[tuple]]]) -> None:
+    """D4 shares of one group: ``>=90``, ``suppressed``, or ``rounded_share``.
+
+    The 90% bound (D3) was decided on the exact counts and stays. A group
+    with an unpublished cell, or whose total rounds to 0, has no share.
+    """
     for unit, ids in groups:
         present = [cells[i] for i in ids]
         incomplete = any(cell.status != "publish" for cell in present)
@@ -350,10 +387,10 @@ def _assign_shares(cells: dict[tuple, Cell], groups: Sequence[tuple[str, list[tu
                 continue
             if cell.status == "bound":
                 cell.share = BOUND
-            elif incomplete or total <= 0:
+            elif incomplete:
                 cell.share = SUPPRESSED
             else:
-                cell.share = str(_round_half_up(100 * cell.measure(unit) / total))
+                cell.share = rounded_share(cell.measure(unit), total) or SUPPRESSED
 
 
 def _show_count(cell: Cell, which: str) -> str:
@@ -706,8 +743,13 @@ def _roster_facts(population: _Population) -> tuple[list[str], list[dict[str, st
     ``source_url`` is the membership row's own source. When it is not
     http(s), the frame registry's page is used instead. The file is not
     deposited (REL-GEO), so a per-person URL that embeds a name stays.
+
+    ``staff`` is the result of the role test (R1, ``_is_staff``) for that
+    person and edition. The open entry tables count the first non-staff year,
+    and the roles are not in any release file, so a recipient could not
+    rebuild those tables without this column.
     """
-    fields = ["gy_id", "frame_code", "programme", "year", "source_url", "collected_at"]
+    fields = ["gy_id", "frame_code", "programme", "year", "source_url", "collected_at", "staff"]
     rows: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
     for ledger_id in sorted(population.published):
@@ -731,6 +773,7 @@ def _roster_facts(population: _Population) -> tuple[list[str], list[dict[str, st
                     "year": year,
                     "source_url": source,
                     "collected_at": collected,
+                    "staff": "1" if _is_staff(population, ledger_id, frame_code) else "0",
                 }
             )
     rows.sort(key=lambda row: (row["gy_id"], row["frame_code"]))
@@ -819,7 +862,11 @@ def _staff_shares(cells: dict[tuple, Cell], programme_index: int) -> None:
 
     The denominator is every entrant in the programme, so an omitted cell under
     ``k`` does not inflate the published percent. A cell that is at least 90%
-    of that group is ``>=90``. Anything else kept is an integer percent.
+    of that group (on the exact counts, D3) is ``>=90``. Anything else kept is
+    ``rounded_share``: the rounded count over that total rounded to 5, so the
+    percent does not give away the exact total or the omitted cells. A total
+    that rounds to 0 leaves the share empty; no such cell reaches the file at
+    ``k`` of 3 or more.
     """
     grouped: dict[str, list[Cell]] = defaultdict(list)
     for key, cell in cells.items():
@@ -832,7 +879,7 @@ def _staff_shares(cells: dict[tuple, Cell], programme_index: int) -> None:
             if cell.n_people / total >= CONCENTRATION:
                 cell.share = BOUND
             else:
-                cell.share = str(_round_half_up(100 * cell.n_people / total))
+                cell.share = rounded_share(cell.n_people, total)
 
 
 def _staff_row(cell: Cell, k: int) -> dict[str, str] | None:
@@ -1530,6 +1577,12 @@ def _hidden_leaks(text: str, privacy: object) -> list[str]:
     return reasons
 
 
+def _person_id_re(id_prefix: str = "GY") -> re.Pattern[str]:
+    """A ``GY-000000`` style id, with ``GY`` or the archive's own prefix."""
+    prefixes = "|".join(sorted({re.escape("GY"), re.escape(id_prefix or "GY")}))
+    return re.compile(rf"(?<![A-Za-z0-9])(?:{prefixes})-\d{{6}}(?!\d)")
+
+
 def open_person_level_leaks(
     tables: Mapping[str, Sequence[str]],
     texts: Mapping[str, str],
@@ -1550,8 +1603,7 @@ def open_person_level_leaks(
         bad = sorted((set(columns) & PERSON_LEVEL_COLUMNS) - allowed)
         if bad:
             reasons.append(f"open/{filename} has person-level columns {bad}")
-    prefixes = "|".join(sorted({re.escape("GY"), re.escape(id_prefix or "GY")}))
-    person_id = re.compile(rf"(?<![A-Za-z0-9])(?:{prefixes})-\d{{6}}(?!\d)")
+    person_id = _person_id_re(id_prefix)
     for filename, text in texts.items():
         if person_id.search(text):
             reasons.append(f"open/{filename} contains a person id")
@@ -1584,6 +1636,102 @@ def _ledger_version(config: Config) -> str:
             return ""
         return done.stdout.strip()
     return ""
+
+
+def _git_output(arguments: Sequence[str], cwd: Path) -> str | None:
+    """Standard output of one git command run in ``cwd``. None when git fails or is not installed."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(cwd), *arguments],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout
+
+
+def software_state() -> dict[str, object]:
+    """Name, version, commit and dirty flag of the software that runs this build.
+
+    Why: the manifest names the ledger version but, until 2026-12-14, not the
+    code that read it, so a deposit could not be traced to the rules that
+    built it. ``commit`` is the HEAD of the git checkout that contains this
+    package, and "" when the package is not in a checkout (an installed
+    copy) or git is not available. The package's own ``__init__.py`` has to
+    be a tracked file of that checkout: a copy installed inside some other
+    repository's directory would otherwise report that repository's commit.
+    ``dirty`` is true when a tracked file under the checkout's ``src/`` has
+    uncommitted changes, so a build from edited code does not pass as the
+    commit it names.
+    """
+    package_root = Path(__file__).resolve().parents[1]
+    commit = ""
+    dirty = False
+    if _git_output(["ls-files", "--error-unmatch", "__init__.py"], package_root) is not None:
+        head = (_git_output(["rev-parse", "HEAD"], package_root) or "").strip()
+        if re.fullmatch(r"[0-9a-f]{40,64}", head):
+            commit = head
+            status = _git_output(["status", "--porcelain", "--untracked-files=no", "--", ":/src"], package_root)
+            dirty = bool((status or "").strip())
+    return {"name": "giye", "version": __version__, "commit": commit, "dirty": dirty}
+
+
+def _json_strings(value: object) -> Iterator[str]:
+    """Every key and every string value of a parsed JSON document, at any depth."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield str(key)
+            yield from _json_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _json_strings(item)
+
+
+def _read_judgements(path: Path, *, id_prefix: str, ledger_tokens: set[str]) -> dict:
+    """The JSON object named by ``[release] judgements_path``, for ``stats.json`` key ``judgements``.
+
+    Why: a data paper reports how many judgements the author made (pairs
+    judged the same person, cells of a rule judged, and so on). Those counts
+    are made outside the package, so the archive hands them over as one JSON
+    object and the deposit carries them next to the other cited counts.
+
+    The object is copied as it is. It is refused (``ReleaseError``) when the
+    file is missing, is not JSON, is not an object, or holds in any key or
+    string value, at any depth, a ``GY-000000`` style id (the pattern REL-GEO
+    uses), a ledger id (the ``LED-`` id ``giye.ledger`` allocates, or an id
+    or ``gy_id`` of this ledger as an exact token), or a pseudonym token
+    (``ps`` and 32 hex digits). Judgement counts need none of these, and
+    ``stats.json`` is an open file.
+    """
+    if not path.is_file():
+        raise ReleaseError(
+            f"judgements file not found ({path.name}); [release] judgements_path is relative to the data directory"
+        )
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ReleaseError("judgements file is not valid JSON") from None
+    if not isinstance(document, dict):
+        raise ReleaseError("judgements file must hold a JSON object")
+    person_id = _person_id_re(id_prefix)
+    for value in _json_strings(document):
+        if person_id.search(value):
+            raise ReleaseError("judgements file contains a person id")
+        if LEDGER_ID_TOKEN_RE.search(value):
+            raise ReleaseError("judgements file contains a ledger id")
+        if PSEUDONYM_TOKEN_RE.search(value):
+            raise ReleaseError("judgements file contains a pseudonym")
+        for token in ledger_tokens:
+            if token and token in value and re.search(
+                rf"(?<![A-Za-z0-9]){re.escape(token)}(?![A-Za-z0-9])", value
+            ):
+                raise ReleaseError("judgements file contains a ledger id")
+    return document
 
 
 def _evidence_stats(path: Path) -> dict | None:
@@ -1653,37 +1801,34 @@ def _md_table(text: str, heading: str) -> list[dict[str, str]]:
 
 
 def _disclose_count(value: str, k: int) -> str | int:
+    """A count of the research note as the release writes it: under ``k`` suppressed, else rounded to 5 (D1, D4)."""
     try:
         n = int(value)
     except ValueError:
         return SUPPRESSED
     if n < k:
         return SUPPRESSED
-    return n
+    return round_to_5(n)
 
 
-def _external_note(stats: dict) -> str:
-    """README sentence: the external-coverage block describes its own scan cohort, not this build.
+def _external_coverage(path: Path, k: int, people: int) -> dict | None:
+    """Headline figures from the external-coverage note, when it describes this build.
 
-    Why: the scan ran on an earlier version of the register, so its population and
-    its probable count are not a share of the people in this build (final release
-    audit, 2026-10-10).
-    """
-    ext = stats.get("external_coverage") or {}
-    population = ext.get("population")
-    if not population:
-        return ""
-    return (
-        f" The `external_coverage` block in `stats.json` describes a scan of an earlier version of the"
-        f" register ({population} people); its counts are not shares of the {stats.get('people')} people in this build."
-    )
-
-
-def _external_coverage(path: Path, k: int) -> dict | None:
-    """Headline figures from the external-coverage note, when the file parses.
+    The block is written only when the note's population equals ``people``,
+    the people count of this build. A note with another population describes
+    another build of the register, and its counts next to this build's would
+    read as shares of the wrong people (mock review of the deposit,
+    2026-12-14: a block for an earlier population sat next to the build's
+    own count). A note without a population line cannot be checked and is
+    left out as well.
 
     A breakdown count under ``k``, or a complement under ``k``, is suppressed
     so the release does not publish a cell the research note left exact.
+    Breakdown and class counts are rounded to 5 like every table count (D4).
+    The overall count and the population stay exact. Because the overall
+    count is exact, a breakdown in which exactly one ``probable`` cell is
+    suppressed would give that cell back by subtraction, so that breakdown
+    is withheld as a whole and written as the token ``suppressed`` (D5).
     Wilson intervals are omitted: they recover the exact fraction.
     """
     if not path.is_file():
@@ -1695,15 +1840,18 @@ def _external_coverage(path: Path, k: int) -> dict | None:
         text,
     )
     overall = re.search(r"Overall: ([0-9.]+) \[[^\]]+\] \((\d+)/(\d+)\)\.", text)
-    if not population and not overall:
-        return {"parsed": False}
-    classes = []
+    if not population or int(population.group(1)) != people:
+        return None
+    classes: list[dict] | str = []
     for row in _md_table(text, "## Class counts"):
-        people = _disclose_count(row.get("People", ""), k)
-        classes.append({"class": row.get("Class", ""), "people": people})
+        classes.append({"class": row.get("Class", ""), "people": _disclose_count(row.get("People", ""), k)})
+    # The classes add up to the exact population, so one suppressed class
+    # would be recoverable from the others. It is withheld like a breakdown.
+    if sum(1 for cell in classes if cell["people"] == SUPPRESSED) == 1:
+        classes = SUPPRESSED
 
     # The first column's header differs by table. Read it from the row keys.
-    def breakdown_first(heading: str) -> list[dict]:
+    def breakdown_first(heading: str) -> list[dict] | str:
         parsed = []
         for row in _md_table(text, heading):
             keys = list(row)
@@ -1711,28 +1859,29 @@ def _external_coverage(path: Path, k: int) -> dict | None:
                 continue
             label_key, people_key, probable_key = keys[0], keys[1], keys[2]
             try:
-                people = int(row[people_key])
+                group_people = int(row[people_key])
                 probable = int(row[probable_key])
             except ValueError:
                 continue
-            complement = people - probable
-            hide = people < k or probable < k or (0 < complement < k)
+            complement = group_people - probable
+            hide = group_people < k or probable < k or (0 < complement < k)
             parsed.append(
                 {
                     "group": row[label_key],
-                    "people": SUPPRESSED if people < k else people,
-                    "probable": SUPPRESSED if hide else probable,
+                    "people": SUPPRESSED if group_people < k else round_to_5(group_people),
+                    "probable": SUPPRESSED if hide else round_to_5(probable),
                 }
             )
+        if sum(1 for cell in parsed if cell["probable"] == SUPPRESSED) == 1:
+            return SUPPRESSED
         return parsed
     return {
         "parsed": True,
-        "source": "research/external-coverage/RESULTS.md",
-        "population": int(population.group(1)) if population else None,
-        "teams": int(population.group(2)) if population else None,
-        "individuals": int(population.group(3)) if population else None,
-        "korean_named": int(population.group(4)) if population else None,
-        "first_year_undated": int(population.group(5)) if population else None,
+        "population": int(population.group(1)),
+        "teams": int(population.group(2)),
+        "individuals": int(population.group(3)),
+        "korean_named": int(population.group(4)),
+        "first_year_undated": int(population.group(5)),
         "probable_overall": (
             {"count": int(overall.group(2)), "of": int(overall.group(3)), "share": float(overall.group(1))}
             if overall
@@ -1882,6 +2031,7 @@ def _stats(
     k: int,
     config: Config,
     ipw: dict[str, object] | None = None,
+    judgements: dict | None = None,
 ) -> dict:
     people = len(population.published)
     editions = len({(row["programme"], row["year"]) for row in roster if row.get("year")})
@@ -1900,14 +2050,19 @@ def _stats(
         "years_covered": _years_covered(roster),
         "evidence_archive": _evidence_stats(config.work / "evidence" / "report.md"),
         "declared_roster_sizes": _declared_stats(config.work / "declared_roster_sizes.csv"),
-        "external_coverage": _external_coverage(_find_external(config) or Path("/no/such/results.md"), k)
-        if _find_external(config)
-        else None,
         "record_depth": {row["record_depth"]: {"n_people": row["n_people"], "suppressed": row["suppressed"]} for row in depth_rows},
         "record_depth_levels_present": sorted(set(depths.values())),
     }
+    # The note's population is compared with the exact people count, so the block
+    # is not written when that count is itself suppressed.
+    external_path = _find_external(config)
+    external = _external_coverage(external_path, k, people) if external_path and publish_people else None
+    if external is not None:
+        payload["external_coverage"] = external
     if ipw is not None:
         payload["ipw"] = ipw
+    if judgements is not None:
+        payload["judgements"] = judgements
     return payload
 
 
@@ -1955,6 +2110,11 @@ def _datasheet(stats: dict, settings: ReleaseSettings, version: str, ledger_vers
             " `people.csv` may also carry `cv_weight`. The open record does not carry that weight,"
             " or any other person-level CV weight."
         )
+    judgements_sentence = (
+        " `stats.json` key `judgements` holds the counts of the author's judgements that the data paper reports."
+        if "judgements" in stats
+        else ""
+    )
     return f"""# Giye dataset {version}
 
 ## What this is
@@ -1978,7 +2138,7 @@ provides the files under the agreement in `DUA.md`.
 People in this build: {people}. Editions: {stats["editions"]}. Roster frames: {stats["programmes"]}.
 CV people: {stats["cv_people"]}. CV rows: {stats["cv_rows"]}.
 Years covered: {stats["years_covered"]["min"]}–{stats["years_covered"]["max"]}.
-Counts a paper cites are in `stats.json`.{_external_note(stats)}
+Counts a paper cites are in `stats.json`.{judgements_sentence}
 
 ## Who is included
 
@@ -2013,7 +2173,7 @@ without a source URL and a collection date is not published.
 | `record_depth.csv` | open | How full each published person's record is. |
 | `institutions.csv` | open | Venues with at least {settings.k} people. The count is rounded to 5. |
 | `stats.json` | open | Headline counts for a paper. |
-| `roster_facts.csv` | request | One published person in one admitted roster edition: `gy_id`, programme, year, source URL, collection date. |
+| `roster_facts.csv` | request | One published person in one admitted roster edition: `gy_id`, programme, year, source URL, collection date, and `staff` (whether the person's role in that edition was a staff role). |
 | `roster_names.csv` | request | `gy_id`, Korean name, English name, aliases. |
 | `people.csv` | request | One person under {code}. No name and no `gy_id`.{weight_cell} |
 | `activities.csv` | request | Activity-channel rows under the same code. No title and no source URL. |
@@ -2021,10 +2181,13 @@ without a source URL and a collection date is not published.
 CSV files are UTF-8, with a header and no index column. Column names are
 snake_case. Dates are `YYYY-MM-DD`. `CODEBOOK.md` defines every column of
 both sets. `MANIFEST.json` gives the sha256 and row count of every file in
-`open/` and `request/`, the rule ids, `k`, and the ledger git hash.
+`open/` and `request/`, the rule ids, `k`, the ledger git hash, and the
+version and commit of the software that built the files.
 
 Cells under {settings.k} people in the CV and record-depth tables are the
 token `suppressed`, never 0. Published counts are rounded to the nearest 5.
+A share is a whole percent computed from the rounded counts, so it does not
+reveal an exact total.
 A group that is at least 90% one value is `>=90` instead of an exact share.
 First-timers and entry generation do not use that token: a cell under
 {settings.k} is left out, and a larger cell is a rounded integer.
@@ -2041,10 +2204,9 @@ not treated as `no`.
 Cite this record, not the software licence, when you use the tables. The
 software that built them is AGPL-3.0-only and does not license the data.
 
-> {settings.creator_family}, {settings.creator_given}. ({version[:4]}). Giye open census of the Korean media art field (version {version}) [Data set]. {site}
+> {settings.creator_family}, {settings.creator_given}. ({version[:4]}). {settings.title} (version {version}) [Data set]. {_citation_place(settings, site)}
 
-`CITATION.cff` is the same citation in Citation File Format. Add the Zenodo
-DOI when the record has one. To cite the pipeline, use the software
+`CITATION.cff` is the same citation in Citation File Format.{_doi_note(settings)} To cite the pipeline, use the software
 repository at {settings.repository_url}.
 
 ## How to request the person-level files
@@ -2087,7 +2249,8 @@ and hidden activity channels are not in the request activity file.{weight_compos
 Derived values come from `giye normalize` and are read from `data/processed/`.
 This build does not edit the ledger. Entry year uses the earliest non-staff
 roster year (R1–R2), in five-year bins anchored at 2000. Staff are counted on
-their roster rows and stay out of the entry tables.
+their roster rows and stay out of the entry tables. `roster_facts.csv` marks
+those rows in its `staff` column.
 
 A quantile is not published. If a suppressed cell in the CV or record-depth
 tables could be recovered by subtraction, further cells are suppressed until
@@ -2111,42 +2274,83 @@ releases are not silently rewritten.
 """
 
 
+# English names of the region tags ``KR_REGION`` writes, for the codebook.
+_KR_REGION_EN = {
+    "서울": "Seoul",
+    "경기": "Gyeonggi",
+    "인천": "Incheon",
+    "부산": "Busan",
+    "대구": "Daegu",
+    "광주": "Gwangju",
+    "대전": "Daejeon",
+}
+# The share cell of every summary table, after what the percent is of.
+_SHARE_FROM_ROUNDED = "Computed from the rounded counts, so it does not reveal an exact total."
+
+
+def _region_values() -> str:
+    """The region tags with their English names, in ``KR_REGION`` order, then 기타.
+
+    The tags are the gazetteer's (rules G1–G6): seven named regions, and 기타
+    for a Korean place in any other region. A tag without an English name
+    here stops the build, so a region added to the gazetteer cannot ship
+    without its definition.
+    """
+    parts = []
+    for tag in KR_REGION.values():
+        if tag not in _KR_REGION_EN:
+            raise ReleaseError(f"CODEBOOK.md has no English name for the region tag {tag}")
+        parts.append(f"{tag} {_KR_REGION_EN[tag]}")
+    parts.append("기타 other Korean regions")
+    return ", ".join(parts)
+
+
 def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
+    regions = _region_values()
     rows = [
         ("open/programmes.csv", "code", "string", "frame code", "Admitted frames only. Excluded, planned and no_public_roster are absent."),
         ("open/programmes.csv", "name_ko", "string", "frames.yml", "Programme name as recorded."),
         ("open/programmes.csv", "name_en", "string", "frames.yml", "Programme name as recorded."),
         ("open/programmes.csv", "years_covered", "string", "frames.yml", "The frame's years_covered text, not a computed min–max."),
-        ("open/programmes.csv", "access_mode", "string", "F2", "The recorded f2_cohort sentence. Not reclassified into a code."),
-        ("open/programmes.csv", "eligibility", "string", "F1–F5", "included or adjacent."),
+        ("open/programmes.csv", "access_mode", "string", "F2", "The recorded f2_cohort sentence, kept in the language it was recorded in. Not reclassified into a code."),
+        (
+            "open/programmes.csv",
+            "eligibility",
+            "string",
+            "F1–F5",
+            (
+                "included or adjacent. adjacent is an admitted strand whose listed works do not meet the purpose "
+                "criterion F1 while the other criteria are met. It is published, and marked so analyses can treat it separately."
+            ),
+        ),
         ("open/programmes.csv", "source_url", "string", "frames.yml", "The programme's source page."),
-        ("open/programmes.csv", "operators", "string", "G13", "name / role / source, joined by ` | `. Quote and snapshot path are not included."),
+        ("open/programmes.csv", "operators", "string", "G13", "name / role / source, joined by ` | `. Empty when the registry records no operator. Quote and snapshot path are not included."),
         ("open/edition_year.csv", "programme", "string", "F1–F5", "Registry code."),
         ("open/edition_year.csv", "year", "string", "R1", "Edition year, or undated."),
         ("open/edition_year.csv", "measure", "string", "D1", "first_timers only (first non-staff year in that programme). edition_size is not written."),
         ("open/edition_year.csv", "n_people", "string", "D4, D5", "Rounded to 5. A cell under k is omitted, so this is never suppressed and never 0."),
-        ("open/edition_year.csv", "share", "string", "D3, D4", "Integer percent of the programme's entrants, including omitted cells, or >=90. Never suppressed."),
+        ("open/edition_year.csv", "share", "string", "D3, D4", f"Integer percent of the programme's entrants, including omitted cells, or >=90. {_SHARE_FROM_ROUNDED} Never suppressed."),
         ("open/edition_year.csv", "suppressed", "string", "D5", "no. A suppressed staff-adjusted cell would equal a roster_facts group-by, which fails the build."),
         ("open/entry_generation.csv", "programme", "string", "F1–F5", "A programme the person entered (non-staff edition)."),
         ("open/entry_generation.csv", "generation", "string", "R2", "GEN-<year> or GEN-UNDATED. Five-year bins anchored at 2000, from the field entry year."),
         ("open/entry_generation.csv", "n_people", "string", "D4, D5", "Distinct people, rounded to 5. A cell under k is omitted."),
-        ("open/entry_generation.csv", "share", "string", "D3, D4", "Integer percent of that programme's entrants, including omitted cells, or >=90. Never suppressed."),
+        ("open/entry_generation.csv", "share", "string", "D3, D4", f"Integer percent of that programme's entrants, including omitted cells, or >=90. {_SHARE_FROM_ROUNDED} Never suppressed."),
         ("open/entry_generation.csv", "suppressed", "string", "D5", "no. Same staff-adjusted rule as edition_year.csv."),
         ("open/activity_kind_year.csv", "activity_kind", "string", "K1", "Kind of a CV-origin activity row, or unresolved. publishable no is dropped. A missing publishable is kept, as in request/activities.csv."),
         ("open/activity_kind_year.csv", "year", "string", "K1", "Year of the CV row, or undated."),
         ("open/activity_kind_year.csv", "n_people", "string", "D1, D4", "Distinct people with such a row. The cell is suppressed when this is under k, even if n_rows is large."),
         ("open/activity_kind_year.csv", "n_rows", "string", "D4", "CV rows. Additive across kinds and years. Rounded, or suppressed with the cell."),
-        ("open/activity_kind_year.csv", "share", "string", "D3, D4", "Share of CV rows in that year."),
+        ("open/activity_kind_year.csv", "share", "string", "D3, D4", f"Integer percent of the CV rows in that year, >=90, or suppressed. {_SHARE_FROM_ROUNDED}"),
         ("open/activity_kind_year.csv", "suppressed", "string", "D1, D5", "yes, no, or bound."),
         ("open/venue_country_period.csv", "venue_country", "string", "V1", "KR, abroad (a country other than KR), or unresolved (no country)."),
         ("open/venue_country_period.csv", "period", "string", "R2", "Five-year period anchored at 2000, for example 2020-2024, or undated."),
         ("open/venue_country_period.csv", "n_people", "string", "D1, D4", "Distinct people. Not additive across groups."),
         ("open/venue_country_period.csv", "n_rows", "string", "D4", "CV rows. Additive across the three groups and, with kind × year, across a period."),
-        ("open/venue_country_period.csv", "share", "string", "D3, D4", "Share of CV rows in that period."),
+        ("open/venue_country_period.csv", "share", "string", "D3, D4", f"Integer percent of the CV rows in that period, >=90, or suppressed. {_SHARE_FROM_ROUNDED}"),
         ("open/venue_country_period.csv", "suppressed", "string", "D1, D5", "yes, no, or bound."),
         ("open/record_depth.csv", "record_depth", "string", "P6", "1 roster only, 2 practice trace, 3 link or active CV source, 4 standing CV extraction."),
         ("open/record_depth.csv", "n_people", "string", "D1, D4", "The levels partition published people."),
-        ("open/record_depth.csv", "share", "string", "D3, D4", "Share of published people."),
+        ("open/record_depth.csv", "share", "string", "D3, D4", f"Integer percent of published people, >=90, or suppressed. {_SHARE_FROM_ROUNDED}"),
         ("open/record_depth.csv", "suppressed", "string", "D1, D5", "yes, no, or bound. The people total is a published margin, so a single suppressed level forces another level to be suppressed."),
         ("open/institutions.csv", "venue_id", "string", "P3", "Kept only when unrounded n_artists is at least k."),
         ("open/institutions.csv", "name", "string", "P3", "Display name of the venue entity."),
@@ -2154,7 +2358,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/institutions.csv", "kind", "string", "P3", "institution, funder, or another venue kind."),
         ("open/institutions.csv", "city", "string", "V1", "City, when the entity has one."),
         ("open/institutions.csv", "country", "string", "V1", "Country code, when the entity has one."),
-        ("open/institutions.csv", "kr_region", "string", "G1–G6", "Korean region, when the entity has one."),
+        ("open/institutions.csv", "kr_region", "string", "G1–G6", f"Korean region of the entity. Empty when it has none or is outside Korea. Values: {regions}."),
         ("open/institutions.csv", "n_artists", "string", "D4", "Distinct people, rounded to 5. The threshold uses the unrounded count."),
         ("open/institutions.csv", "rules", "string", "V1–V12, G7–G13", "Rule ids that built the entity, as venues.csv records them."),
         ("request/roster_facts.csv", "gy_id", "string", "published id", "The person's permanent id, as on the site. Absent from people.csv and activities.csv."),
@@ -2163,6 +2367,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("request/roster_facts.csv", "year", "string", "R1", "Edition year from the membership code. Empty when the code has none."),
         ("request/roster_facts.csv", "source_url", "string", "published_ids", "The membership row's http(s) source, else the frame page."),
         ("request/roster_facts.csv", "collected_at", "string", "published_ids", "The membership row's collection date, else the person's."),
+        ("request/roster_facts.csv", "staff", "string", "R1", "1 when the person's role on that edition is a staff role, such as organiser, curator, jury or mentor (the role test of R1), else 0. The open entry tables count the first non-staff year, so they are rebuilt from the rows with 0."),
         ("request/roster_names.csv", "gy_id", "string", "published id", "The id on roster_facts.csv. One row per published person. Hidden people are absent."),
         ("request/roster_names.csv", "name_ko", "string", "artists.csv", "Korean name as recorded. Names are never in the open record."),
         ("request/roster_names.csv", "name_en", "string", "artists.csv", "English name as recorded."),
@@ -2172,7 +2377,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("request/people.csv", "entry_generation", "string", "R2", "GEN-<year> or GEN-UNDATED."),
         ("request/people.csv", "record_depth", "string", "P6", "1–4."),
         ("request/people.csv", "programmes", "string", "F1–F5", "Admitted programme codes, sorted, joined by `|`."),
-        ("request/people.csv", "team", "string", "T1", "1 when the roster row is a team or group, else 0."),
+        ("request/people.csv", "team", "string", "T1", "1 when the roster row is a team or group, else 0. A team that a roster lists under one name is one entry."),
     ]
     if ipw:
         # The method note in _codebook_text is the long description. This cell
@@ -2197,7 +2402,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("request/activities.csv", "activity_channel", "string", "K1", "Always activity. Background, hidden, and publishable no are not written. A missing publishable is kept."),
         ("request/activities.csv", "venue_id", "string", "P3, D1", "Empty unless the venue is in institutions.csv."),
         ("request/activities.csv", "venue_country", "string", "V1", "Country code, or empty."),
-        ("request/activities.csv", "venue_region", "string", "G1–G6", "Region, or empty."),
+        ("request/activities.csv", "venue_region", "string", "G1–G6", f"Korean region of the venue, or empty. Values: {regions}."),
         ("request/activities.csv", "venue_kind", "string", "P3", "Kind of the venue entity, or empty."),
         ("request/activities.csv", "funder_id", "string", "P3, D1", "Empty unless that funder entity is in institutions.csv."),
         ("request/activities.csv", "event_link", "string", "P4", "Frame or edition code, or empty. Not a URL."),
@@ -2222,13 +2427,42 @@ def _ipw_codebook_note(method: str) -> list[str]:
         "file is joined on the private ledger id and written on the pseudonym. The",
         "ledger id is not in any release file. The open record has no person-level weight.",
         "`stats.json` key `ipw` holds `people_weighted` (how many people received a",
-        "weight) and `source` (the weight-file path, relative to the data directory).",
+        "weight).",
         "",
         method or "The weight file's own documentation describes how the weights were made.",
     ]
 
 
-def _codebook_text(rows: Sequence[tuple[str, str, str, str, str]], preamble: str, *, ipw: bool, ipw_method: str = "") -> str:
+def _rules_pointer(repository_url: str = "", commit: str = "") -> str:
+    """The codebook sentence that says where the rule ids are defined.
+
+    With a repository URL and the commit of this build, the sentence is the
+    permalink of docs/RULES.md at that commit, so a reader gets the rules as
+    they were when the files were built. Without a commit it names the
+    repository. Without a repository URL it names the path only.
+    """
+    repository = (repository_url or "").rstrip("/")
+    if repository and commit:
+        return (
+            f"Rule ids point at {repository}/blob/{commit}/docs/RULES.md and, for D1–D5 and R1–R2, "
+            "docs/CAREER.md beside it."
+        )
+    if repository:
+        return (
+            f"Rule ids point at docs/RULES.md in the software repository ({repository}) and, for D1–D5 and R1–R2, "
+            "docs/CAREER.md there."
+        )
+    return "Rule ids point at docs/RULES.md and, for D1–D5 and R1–R2, docs/CAREER.md."
+
+
+def _codebook_text(
+    rows: Sequence[tuple[str, str, str, str, str]],
+    preamble: str,
+    *,
+    ipw: bool,
+    ipw_method: str = "",
+    rules_pointer: str = "",
+) -> str:
     lines = [
         "# Codebook",
         "",
@@ -2236,7 +2470,7 @@ def _codebook_text(rows: Sequence[tuple[str, str, str, str, str]], preamble: str
         "",
         "Types are the types of the cells. A count cell is a string because a CV or",
         "record-depth cell may be `suppressed` or `>=90` rather than a number.",
-        "Rule ids point at docs/RULES.md and, for D1–D5 and R1–R2, docs/CAREER.md.",
+        rules_pointer or _rules_pointer(),
         "",
         "Open CV tables (`activity_kind_year.csv`, `venue_country_period.csv`) and",
         "`request/activities.csv` use one `publishable` rule. A row whose",
@@ -2262,17 +2496,18 @@ def _codebook_text(rows: Sequence[tuple[str, str, str, str, str]], preamble: str
     return "\n".join(lines)
 
 
-def _codebook(ipw: bool, ipw_method: str = "") -> str:
+def _codebook(ipw: bool, ipw_method: str = "", rules_pointer: str = "") -> str:
     return _codebook_text(
         _codebook_rows(ipw),
         "Every column written by `giye release`. Files under `open/` are the deposit. "
         "Files under `request/` are not deposited; the author provides them on request.",
         ipw=ipw,
         ipw_method=ipw_method,
+        rules_pointer=rules_pointer,
     )
 
 
-def _request_codebook(ipw: bool, ipw_method: str = "") -> str:
+def _request_codebook(ipw: bool, ipw_method: str = "", rules_pointer: str = "") -> str:
     rows = [row for row in _codebook_rows(ipw) if row[0].startswith("request/")]
     return _codebook_text(
         rows,
@@ -2280,6 +2515,7 @@ def _request_codebook(ipw: bool, ipw_method: str = "") -> str:
         "This file repeats the columns of the request files.",
         ipw=ipw,
         ipw_method=ipw_method,
+        rules_pointer=rules_pointer,
     )
 
 
@@ -2307,7 +2543,7 @@ By receiving the request files you agree:
 2. No re-identification. You will not try to find out who a pseudonym in `people.csv` or `activities.csv` is, and you will not try to link those rows back to a person or to a `gy_id`.
 3. No linkage to identify people. You will not join these files to another dataset in order to identify a person. Joining to the open institution list on `venue_id` or `funder_id`, and to the open programme list on a programme code, is the use those columns were built for and is not identification of a person.
 4. No redistribution. You will not publish the files, share them, or deposit them. You may publish aggregates that themselves satisfy the disclosure rules in the codebook (k = {settings.k}, no cell under k, counts rounded to 5).
-5. Citation. You will cite the dataset as the manifest and the data paper name it.
+5. Citation. You will cite the dataset as `CITATION.cff` in the open record and the data paper name it.
 6. Deletion on request. If Giye asks you to delete the files, or a person asks through {host}/request and Giye passes that on, you will delete your copies, including backups you control.
 7. Contact. Requests and questions go to {host}/request.
 8. Security. You will store the files on an access-controlled device or an institutional server. You will not share them through a public cloud sharing link.
@@ -2370,11 +2606,15 @@ RIGHTS_REST = (
 
 
 def _license_notice(version: str, settings: ReleaseSettings) -> str:
-    """Short licence notice. The legal code stays at the URL; it is not copied here."""
+    """Short licence notice. The legal code stays at the URL; it is not copied here.
+
+    The first line names the dataset by ``[release] title``, the one title the
+    citation, ``CITATION.cff`` and the Zenodo metadata also use.
+    """
     who = f"{settings.creator_given} {settings.creator_family}".strip()
     licence = _open_licence(settings)
     return (
-        f"Giye open census tables, version {version}, by {who}.\n"
+        f"{settings.title}, version {version}, by {who}.\n"
         "\n"
         f"This work is {licence.verb} the {licence.title}.\n"
         "\n"
@@ -2391,6 +2631,16 @@ def _cff_plain(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _citation_place(settings: ReleaseSettings, site: str) -> str:
+    """Where the citation points: the DOI link when ``[release] doi`` is set, else the site."""
+    return f"https://doi.org/{settings.doi}" if settings.doi else site
+
+
+def _doi_note(settings: ReleaseSettings) -> str:
+    """README sentence for a deposit whose DOI is not configured yet."""
+    return "" if settings.doi else " Add the DOI when the record has one."
+
+
 def _citation_cff(version: str, settings: ReleaseSettings) -> str:
     """Citation File Format for the open record. An empty ORCID is omitted."""
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", version):
@@ -2398,11 +2648,12 @@ def _citation_cff(version: str, settings: ReleaseSettings) -> str:
     else:
         released = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     orcid = f'\n    orcid: "{settings.creator_orcid}"' if settings.creator_orcid else ""
+    doi = f'\ndoi: "{settings.doi}"' if settings.doi else ""
     return f"""cff-version: 1.2.0
 message: "If you use this dataset, please cite it as below."
 type: dataset
-title: "Giye open census of the Korean media art field"
-version: "{version}"
+title: {json.dumps(settings.title, ensure_ascii=False)}
+version: "{version}"{doi}
 date-released: {released}
 license: {settings.licence}
 url: "{settings.site_url}"
@@ -2438,7 +2689,7 @@ These files hold the person-level rows of the Giye census. They are not
 deposited on Zenodo or anywhere else. The author provides them directly to a
 recipient whose request was reviewed and accepted.
 
-- `roster_facts.csv` — one row per published person and admitted roster edition: `gy_id`, `frame_code`, `programme`, `year`, the per-person `source_url` (the programme page when the person's row has no http(s) source) and `collected_at`.
+- `roster_facts.csv` — one row per published person and admitted roster edition: `gy_id`, `frame_code`, `programme`, `year`, the per-person `source_url` (the programme page when the person's row has no http(s) source), `collected_at`, and `staff` (`1` when the person's role in that edition was a staff role such as organiser, curator, jury or mentor, else `0`; the open entry tables count the first non-staff year).
 - `roster_names.csv` — `gy_id`, `name_ko`, `name_en` and aliases for published people. People hidden by request are not listed.
 - `people.csv` — one row per published person under {code}, with entry year, entry generation, record depth, programme codes and a team flag. No names and no `gy_id`.{weight_line}
 - `activities.csv` — activity-channel rows under the same code: year, kind, institution ids when the institution is in the open list, and whether the row came from a CV or a roster. No titles and no source URLs.
@@ -2477,7 +2728,9 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
     record = {
         "upload_type": "dataset",
         "publication_date": version if re.fullmatch(r"\d{4}-\d{2}-\d{2}", version) else "",
-        "title": "Giye open census tables of Korean media art programmes",
+        # One title for the dataset ([release] title): the README citation, CITATION.cff
+        # and the LICENSE line use the same string, so the record is cited under one name.
+        "title": settings.title,
         "creators": creators,
         "description": (
             "Programme, institution and summary tables for programmes in the Korean media-art "
@@ -2577,7 +2830,8 @@ def build_release(
     if ipw_on:
         weights = _read_ipw(config.data / settings.ipw_path)
         weighted = _attach_cv_weights(people, pseudonym, _cv_ledger_ids(config, population), weights)
-        ipw_stats = {"people_weighted": weighted, "source": settings.ipw_path}
+        # The weight-file path is an instance path and is not written.
+        ipw_stats = {"people_weighted": weighted}
     activities = _request_activities(config, population, pseudonym, institution_ids)
     roster_names = _request_roster_names(population)
     _check_roster_names(roster_names, population)
@@ -2654,6 +2908,13 @@ def build_release(
         },
         ipw=ipw_on,
     )
+    judgements: dict | None = None
+    if settings.judgements_path:
+        judgements = _read_judgements(
+            config.data / settings.judgements_path,
+            id_prefix=config.id_prefix,
+            ledger_tokens=secrets["ledger_ids"] | secrets["gy_ids"],
+        )
     stats = _stats(
         population=population,
         roster=roster,
@@ -2665,18 +2926,21 @@ def build_release(
         k=k,
         config=config,
         ipw=ipw_stats,
+        judgements=judgements,
     )
     ledger_version = _ledger_version(config)
+    software = software_state()
+    rules_pointer = _rules_pointer(settings.repository_url, str(software["commit"]))
     open_texts = {
         "README.md": _datasheet(stats, settings, version, ledger_version),
         "LICENSE": _license_notice(version, settings),
         "CITATION.cff": _citation_cff(version, settings),
-        "CODEBOOK.md": _codebook(ipw_on, settings.ipw_method),
+        "CODEBOOK.md": _codebook(ipw_on, settings.ipw_method, rules_pointer),
         "DUA.md": _dua(settings),
     }
     request_texts = {
         "README.md": _request_readme(version, settings),
-        "CODEBOOK.md": _request_codebook(ipw_on, settings.ipw_method),
+        "CODEBOOK.md": _request_codebook(ipw_on, settings.ipw_method, rules_pointer),
     }
     open_zenodo = _zenodo_record(version, settings)
     published_name_tokens: set[str] = set()
@@ -2747,6 +3011,8 @@ def build_release(
             "version": version,
             "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "ledger_version": ledger_version,
+            # Which code built the files: name, version, commit, and whether src/ had uncommitted changes.
+            "software": software,
             "rule_ids": list(RULE_IDS),
             "k": k,
             "licence": settings.licence,

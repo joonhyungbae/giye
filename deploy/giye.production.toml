@@ -74,6 +74,8 @@ new_editions = "collected by the maintainer when an edition is published; ended 
 # per_release draws a new pseudonym each build; the map is written under
 # data/work/release/, not into the deposit.
 [release]
+# The dataset's one title: Zenodo metadata, CITATION.cff, the README citation and the LICENSE line.
+title = "Giye open census tables of Korean media art programmes"
 open_names = false
 pseudonym = "per_release"
 licence = "CC-BY-NC-4.0"
@@ -82,8 +84,13 @@ k = 10
 # Relative to [paths].data. When set, restricted/people.csv gains cv_weight
 # for people with a CV row. The join uses the private ledger id and does not write it.
 ipw_path = "work/record_depth/ipw.csv"
-# Written from research/record-depth/out/bias.json of the run that made ipw.csv (2026-10-10).
-ipw_method = "The weights come from a logistic model of having extracted CV rows (record depth 4) on programme membership, entry cohort, team, Korean-named and host region (research/record-depth/bias.py). The fitted probability is clipped to [0.05, 0.95]; the weight is the marginal share of CV-extracted people divided by that probability. 583 people are weighted. Weighted balance is imperfect: 8 covariates keep an absolute standardised mean difference of at least 0.1."
+# Written from research/record-depth/out/bias.json of the run that made ipw.csv (refitted 2026-12-14 on the published population).
+ipw_method = "The weights come from a logistic model of having extracted CV rows (record depth 4) on programme membership, entry cohort, team, Korean-named and host region. The fitted probability is clipped to [0.05, 0.95]; the weight is the marginal share of CV-extracted people divided by that probability. 569 people are weighted. Weighted balance is imperfect: 8 covariates keep an absolute standardised mean difference of at least 0.1."
+# Counts of the author's judgements that the data paper reports (scripts/judgement_summary.py
+# writes the file before a build). The builder copies it into stats.json under `judgements`.
+judgements_path = "work/release/judgements.json"
+# The DOI Zenodo reserved for the draft of the open record (2026-12-14).
+doi = "10.5281/zenodo.25159794"
 # The deposit's author. Empty creator_orcid is omitted from CITATION.cff;
 # the Zenodo metadata keeps the placeholder TODO until an identifier is set.
 creator_family = "Bae"

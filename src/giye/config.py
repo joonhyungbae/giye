@@ -132,6 +132,7 @@ try:  # Python 3.11+
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10
     import tomli as tomllib  # type: ignore[no-redef]
 
+import re
 import warnings
 
 
@@ -168,6 +169,11 @@ class ReleaseSettings:
     the request person file gains a CV weight column. Empty means no column.
     ``ipw_method`` is the archive's own description of how those weights were
     made (model, clipping, remaining imbalance), copied into the codebook.
+    ``judgements_path`` is optional and relative to the data directory. When
+    set, that JSON object (counts of the author's judgements a data paper
+    reports) is written under the ``stats.json`` key ``judgements``.
+    ``title`` is the dataset's one title: the Zenodo metadata, ``CITATION.cff``,
+    the README citation and the ``LICENSE`` line all use it.
     """
 
     open_names: bool = False
@@ -179,6 +185,14 @@ class ReleaseSettings:
     # Relative to the data directory, not to the config file. Empty omits the column.
     ipw_path: str = ""
     ipw_method: str = ""
+    # Relative to the data directory. Empty writes no ``judgements`` key.
+    judgements_path: str = ""
+    # The wording CITATION.cff carried before the title became a setting (2026-12-14).
+    title: str = "Giye open census of the Korean media art field"
+    # The DOI the repository reserved or assigned for the open record (``10.5281/zenodo.123``),
+    # without a resolver prefix. Empty until one exists; then the README citation and
+    # CITATION.cff carry it.
+    doi: str = ""
     # Neutral stand-ins. The reference archive sets its own creator in its
     # config; the package does not name that person.
     creator_family: str = "Example"
@@ -382,6 +396,9 @@ RELEASE_KEYS = frozenset(
         "site_url",
         "ipw_path",
         "ipw_method",
+        "judgements_path",
+        "title",
+        "doi",
     }
 )
 # Keys of ``[collect]``. A misspelt key (``user-agent``, ``min_delay``) would
@@ -545,25 +562,48 @@ def _release_text(table: dict, key: str, default: str) -> str:
     return value.strip()
 
 
-def _release_ipw_path(table: dict) -> str:
-    """``[release] ipw_path``. Omitted or empty stays empty.
+def _release_data_path(table: dict, key: str) -> str:
+    """``[release] ipw_path`` or ``judgements_path``. Omitted or empty stays empty.
 
     The path is relative to the data directory. An absolute path would point
     outside that tree, so it is refused here rather than resolved later.
     """
-    if "ipw_path" not in table:
+    if key not in table:
         return ""
-    value = table["ipw_path"]
+    value = table[key]
     if value is None or value == "":
         return ""
     if not isinstance(value, str):
-        raise TypeError("[release] ipw_path must be a path relative to the data directory")
+        raise TypeError(f"[release] {key} must be a path relative to the data directory")
     value = value.strip()
     if not value:
         return ""
     if Path(value).is_absolute():
-        raise ValueError("[release] ipw_path must be relative to the data directory")
+        raise ValueError(f"[release] {key} must be relative to the data directory")
     return value
+
+
+def _release_doi(table: dict) -> str:
+    """``[release] doi``: a bare DOI (``10.<registrant>/<suffix>``), or empty."""
+    value = table.get("doi", "")
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str) or not re.fullmatch(r"10\.\d{4,9}/\S+", value.strip()):
+        raise ValueError('[release] doi must be a bare DOI such as "10.5281/zenodo.123", without https://doi.org/')
+    return value.strip()
+
+
+def _release_title(table: dict) -> str:
+    """``[release] title``. Omitted keeps the default; an empty title is refused.
+
+    Four files name the dataset by this string, so an empty one would leave
+    the citation without a title.
+    """
+    default = ReleaseSettings.title
+    value = table.get("title", default)
+    if not isinstance(value, str) or not value.strip():
+        raise TypeError("[release] title must be a non-empty string")
+    return " ".join(value.split())
 
 
 def _release_settings(root: Path, table: dict, publish_site_url: str) -> ReleaseSettings:
@@ -608,8 +648,11 @@ def _release_settings(root: Path, table: dict, publish_site_url: str) -> Release
         creator_orcid=_release_text(table, "creator_orcid", ""),
         repository_url=_release_text(table, "repository_url", "").rstrip("/"),
         site_url=site_url.rstrip("/"),
-        ipw_path=_release_ipw_path(table),
+        ipw_path=_release_data_path(table, "ipw_path"),
         ipw_method=str(table.get("ipw_method", "") or ""),
+        judgements_path=_release_data_path(table, "judgements_path"),
+        title=_release_title(table),
+        doi=_release_doi(table),
     )
 
 

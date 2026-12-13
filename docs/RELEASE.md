@@ -23,6 +23,8 @@ false. `k` defaults to 10. `creator_family` and `creator_given` default to
 `Example` and `Archive`. `creator_orcid` defaults to empty: `CITATION.cff`
 then has no ORCID line, and the Zenodo creator entry keeps `TODO`.
 `repository_url` defaults to empty. `site_url` defaults to `[publish] site_url`.
+`title` is the dataset's one title (see "One title" below). `judgements_path` is
+optional (see "`stats.json`" below).
 
 ## One deposit and the request files (REL-GEO)
 
@@ -36,11 +38,22 @@ deposited anywhere: the author reviews each request at `<site_url>/request` and
 provides the files under `open/DUA.md`. `zenodo/open.zenodo.json` is the
 deposit metadata and is not a file of either tier. `language` is `eng` because
 Zenodo takes one code; `notes` records both dataset languages as eng/kor.
-Replace the creator ORCID before upload. Zenodo assigns the DOI.
+Replace the creator ORCID before upload. Zenodo assigns the DOI. Once a DOI is reserved,
+set `[release] doi`: the README citation and `CITATION.cff` then carry it.
 
 `open/stats.json` is the file a data paper should cite for headline counts.
 The Journal of Open Humanities Data asks authors not to copy repository text
 into the paper. Paraphrase `open/README.md` and the Zenodo description.
+
+### One title
+
+The dataset has one title, `[release] title`. The Zenodo metadata `title`, the
+`title` of `CITATION.cff`, the citation line in `open/README.md` and the first
+line of `LICENSE` all write that string. Why: before 2026-12-14 the builder
+wrote three wordings, so the record, its citation file and its licence notice
+named the dataset differently. The default is the wording `CITATION.cff`
+carried until then; the reference archive sets its own in
+`deploy/giye.production.toml`.
 
 ```
 <version>/
@@ -50,7 +63,7 @@ into the paper. Paraphrase `open/README.md` and the Zenodo description.
     CITATION.cff
     CODEBOOK.md          columns of both tiers
     DUA.md               full agreement, public so a requester can read it first
-    MANIFEST.json        sha256 and rows of every file in both tiers except this manifest
+    MANIFEST.json        sha256 and rows of every file in both tiers except this manifest; the software that built them
     stats.json
     programmes.csv
     institutions.csv
@@ -74,6 +87,19 @@ into the paper. Paraphrase `open/README.md` and the Zenodo description.
 `MANIFEST.json` lists every file under keys `open/...` and `request/...` and
 records `"tiers": {"open": "zenodo", "request": "provided by the author on
 request; not deposited"}`.
+
+`MANIFEST.json` also records which code built the files, next to
+`ledger_version` (the data): `"software": {"name": "giye", "version": …,
+"commit": …, "dirty": …}`. `version` is the package version. `commit` is the
+HEAD of the git checkout that contains the package (`git -C <package>
+rev-parse HEAD`), and `""` when the package is an installed copy outside a
+checkout, when its files are not tracked by the enclosing checkout, or when
+git is not available. `dirty` is true when a tracked file under `src/` has
+uncommitted changes, so a build from edited code does not pass as the commit
+it names. `CODEBOOK.md` points its rule ids at
+`<repository_url>/blob/<commit>/docs/RULES.md` when both are known, at the
+repository when only `repository_url` is set, and at the path `docs/RULES.md`
+otherwise.
 
 CSV files are UTF-8, with a header row, snake_case columns, and no index column.
 Dates are ISO 8601 (`YYYY-MM-DD`).
@@ -109,25 +135,88 @@ information programmes and artists published themselves.
 `first_timers` and `entry_generation` are a staff-adjusted group-by of the
 published roster. Staff is `_is_staff` (the first non-CV role). A cell under
 `k` is omitted. A cell at or above `k` is rounded to 5 with `suppressed` = no.
-The share is an integer percent of that programme's entrants, or `>=90`. The
+The share is an integer percent of that programme's entrants (omitted cells
+included in the total), or `>=90`. The
 token `suppressed` is not written. A build fails when a suppressed cell equals
 that group-by (D5 in docs/CAREER.md). The roster facts are not in `open/`, but
 the site publishes the same roster, so the check still treats them as data an
 attacker holds.
 
 CV kind × year cells under `k` stay the token `suppressed`. That table is not
-a group-by of the roster facts. External-coverage suppression is unchanged.
+a group-by of the roster facts.
+
+### Shares (D4)
+
+In all five summary tables (`edition_year.csv`, `entry_generation.csv`,
+`activity_kind_year.csv`, `venue_country_period.csv`, `record_depth.csv`) a
+`share` is the whole percent of `round_to_5(count)` over
+`round_to_5(group total)`, halves rounded up. It is computed from the rounded
+counts, so it does not reveal an exact total. Why: a percent of the exact
+count over the exact total, printed next to counts rounded to 5, lets a reader
+solve for the exact total and then for an omitted cell. Two published cells of
+10 and 20 with shares 26 and 50 give a total of 38 and an omitted cell of 9
+(mock review of the deposit, 2026-12-14). The `>=90` bound (D3) is still
+decided on the exact counts, and a group with an unpublished cell still has
+`suppressed` shares. A percent that rounding lifts to 90 or more is written as `>=90` too.
+A group whose total rounds to 0 has no percent. This
+differs from D4 as docs/CAREER.md states it for the career bundle, where
+percentages are computed from unrounded counts.
+
+### `stats.json`
+
 Headline `people` and `cv_rows` in `stats.json` stay exact when they are at
 least `k`. `cv_rows_suppressed` is the row mass in unpublished kind × year
 cells. `cv_rows_published_rounded` is the sum of the rounded published cells.
+
+The file holds no path of the archive that built it: `ipw` is
+`people_weighted` only, and no block names its source file.
+
+`external_coverage` is written only when the research note
+(`research/external-coverage/RESULTS.md`) states a population equal to this
+build's `people` count. A note with another population describes another build
+of the register, and the key is then absent. When the block is written, its
+breakdown counts (`people`, `probable`) and class counts are suppressed under
+`k` and otherwise rounded to 5, like every table count; a `probable` cell
+whose complement is under `k` is suppressed too. The overall count and the
+population stay exact. Because the overall count is exact, a breakdown
+(`by_team`, `by_korean_name`, `by_programme`, `by_first_year`) in which exactly
+one `probable` cell is suppressed would give that cell back by subtraction, so
+the whole breakdown is the token `suppressed` (D5).
+
+`judgements` is written only when `[release] judgements_path` is set. The
+builder reads that JSON file (relative to the data directory) and writes the
+object as it is; `open/README.md` then says that the key holds the counts of
+the author's judgements that the data paper reports. Why: those counts are
+made outside the package, and a paper should cite them from the deposit. The
+build stops when the file is missing, is not a JSON object, or contains in any
+key or string value, at any depth, a `GY-000000` style id, a ledger id (the
+`LED-` id `giye.ledger` allocates, or an id or `gy_id` of this ledger as an
+exact token) or a pseudonym token (`ps` and 32 hex digits).
+
+### Codebook definitions
+
+`CODEBOOK.md` defines the coded values a reader cannot look up elsewhere:
+`eligibility` says what `adjacent` means (an admitted strand whose listed works
+do not meet the purpose criterion F1 while the other criteria are met;
+published, and marked so analyses can treat it separately); `kr_region`
+(`institutions.csv`) and `venue_region` (`request/activities.csv`) list the
+region tags of `giye.normalize.gazetteer.KR_REGION` with their English names
+and `기타` for other Korean regions; `access_mode` is kept in the language it
+was recorded in; `operators` is empty when the registry records none; `team`
+says a team that a roster lists under one name is one entry. A region tag
+without an English name in the builder stops the build.
 
 ## Request files
 
 - `roster_facts.csv` — one row per published person and admitted roster edition.
   Columns: `gy_id`, `frame_code`, `programme`, `year`, `source_url`,
-  `collected_at`. `source_url` is the membership row's own http(s) source,
+  `collected_at`, `staff`. `source_url` is the membership row's own http(s) source,
   even when it embeds the person's name; a membership without an http(s)
-  source gets the programme's page from the frame registry.
+  source gets the programme's page from the frame registry. `staff` is `1`
+  when `_is_staff` is true for that person and edition (R1), else `0`. Why: the
+  open entry tables count the first non-staff year, and the roles are in no
+  release file, so a recipient could not rebuild those tables without the role
+  test's result.
 - `roster_names.csv` — `gy_id`, `name_ko`, `name_en`, `aliases` for published
   people. Hidden people are absent. This file is not scanned by the
   pseudonymised-file leak check, which would reject every name. It is checked
@@ -162,7 +251,8 @@ published total, a suppressed cell equals a staff-adjusted group-by of the
 published roster facts, `people.csv` or `activities.csv` holds a ledger name,
 `gy_id`, URL or title, an open file holds a CV row (`cv:` origin, a CV-only
 URL, or a title column), or a person hidden by request appears anywhere in the
-release.
+release. It also stops when the file named by `judgements_path` is missing, is
+not a JSON object, or holds a person id, a ledger id or a pseudonym.
 
 The build also stops when an open file contains a published person's name
 token (`name_ko`, `name_en`, each alias, percent-decoded, lower-cased, letters
