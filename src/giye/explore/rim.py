@@ -269,6 +269,35 @@ def _mapping_rows(rows: Sequence[Any]) -> list[dict[str, Any]]:
     return [row for row in rows if isinstance(row, dict)]
 
 
+def _admitted_rows(
+    membership: Sequence[Mapping[str, Any]],
+    frames: Sequence[Mapping[str, Any]],
+    registry: Sequence[str],
+    years_by_frame: Mapping[str, str],
+) -> list[dict[str, Any]]:
+    """Memberships the site publishes: a frame with a recorded F1–F5 decision must be admitted.
+
+    The same test as :func:`giye.normalize.rules.admitted_memberships`, so the ring never carries the id
+    of a person whose only roster is a frame that is not admitted (``no_public_roster``, ``planned``,
+    ``excluded``). A frame row with no eligibility block, or a code that resolves to no registry frame,
+    is not a recorded decision and stays (fixtures and new frames before judgement).
+    """
+    from giye.collect.frames import is_admitted
+
+    decisions = {
+        str(row.get("code") or ""): str((row.get("eligibility") or {}).get("decision") or "")
+        for row in frames
+        if isinstance(row.get("eligibility"), Mapping)
+    }
+    kept: list[dict[str, Any]] = []
+    for row in membership:
+        edition = resolve_frame_edition(str(row.get("frame_code") or ""), registry, years_by_frame)
+        if edition and edition[0] in decisions and not is_admitted(decisions[edition[0]]):
+            continue
+        kept.append(dict(row))
+    return kept
+
+
 def _codes_by_person(membership: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
     """Person → membership codes, in file order."""
     mem_by: dict[str, list[str]] = {}
@@ -439,7 +468,7 @@ def _published_view(
     frames = _mapping_rows(tables["frames"])
     registry = [str(row.get("code") or "") for row in frames]
     years_by_frame = {str(row.get("code") or ""): str(row.get("years_covered") or "") for row in frames}
-    membership = _mapping_rows(tables["frame_membership"])
+    membership = _admitted_rows(_mapping_rows(tables["frame_membership"]), frames, registry, years_by_frame)
     mem_by = _codes_by_person(membership)
     roster_url = _roster_http_by_person(membership, frames, registry, years_by_frame)
     artists_out, ledger_to_gy = _ring_people(

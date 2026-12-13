@@ -234,6 +234,18 @@ def test_out_of_scope_and_a_row_without_a_source_are_not_on_the_ring():
     assert [row["id"] for row in doc["artists"]] == ["in"]
 
 
+def test_a_person_only_on_a_frame_that_is_not_admitted_is_not_on_the_ring():
+    closed = {**_frame("CLOSED", "닫힌 명단", "Closed roster"), "eligibility": {"decision": "no_public_roster"}}
+    north = {**NORTH, "eligibility": {"decision": "included"}}
+    artists = [_artist("L-both", "both", "림마"), _artist("L-closed", "closed", "림바")]
+    membership = [_member("L-both", "NORTH-2010"), _member("L-both", "CLOSED-2026"), _member("L-closed", "CLOSED-2026")]
+    doc = _rim(artists, membership, [], [north, closed])
+    ids = [row["id"] for row in doc["artists"]]
+    # The id of someone on no admitted roster is not sent; a person on another roster stays.
+    assert ids == ["both"]
+    assert "closed" not in json.dumps(doc)
+
+
 def test_demo_ledger_rim_matches_the_published_people(tmp_path: Path, monkeypatch):
     def refuse(*_args, **_kwargs):
         raise AssertionError("rim demo tried to use the network")
