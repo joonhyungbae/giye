@@ -156,8 +156,8 @@ export function dataStamp(names: string[]): string {
 }
 
 /**
- * C17-1 (author decision 2026-12-14): the base country inferred for a person (`countries`, and its
- * `derived.country` rule row, rule L1) is a derived profile value about a living person; it stays
+ * C17-1 (author decision 2026-12-14): the base country and Korean region inferred for a person
+ * (`countries`, the L1-derived `regions`, and their `derived.country`/`derived.region` rule rows) is a derived profile value about a living person; it stays
  * only in aggregate tables. The snapshot written by `giye publish` still carries it, so it is
  * dropped here, at the one place the server reads artists.json, and no server function, page or
  * payload can send it to a browser.
@@ -169,9 +169,11 @@ function readArtists(): Artist[] {
   if (artistsCache.stamp !== stamp) {
     const rows = readJson<(Artist & { countries?: unknown })[]>("artists.json", []);
     artistsCache.value = rows.map(({ countries: _baseCountry, ...rest }) => {
-      if (!rest.derived?.country) return rest;
-      const { country: _countryRule, ...derived } = rest.derived;
-      return { ...rest, derived };
+      if (!rest.derived?.country && !rest.derived?.region) return rest;
+      const { country: _countryRule, region: regionRule, ...derived } = rest.derived;
+      // The same rule L1 also derives a Korean region; when `derived.region` is present the
+      // person's `regions` came from it, so they go too (author decision 2026-12-14).
+      return regionRule ? { ...rest, regions: [], derived } : { ...rest, derived };
     });
     artistsCache.stamp = stamp;
   }

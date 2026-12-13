@@ -348,8 +348,8 @@ function PrivacyPage() {
           </p>
           <p className="mt-3 text-sm text-muted-foreground">
             {t(
-              "2026-12-14: 전면 개정. 사람 페이지에서 활동 기반 국가 값을 뺐습니다.",
-              "2026-12-14: full rewrite; base-country value removed from person pages.",
+              "2026-12-14: 전면 개정. 사람 페이지에서 CV의 거주 문구에서 끌어낸 국가와 지역 값을 뺐습니다.",
+              "2026-12-14: full rewrite; the country and region derived from a CV's base phrase removed from person pages.",
             )}
           </p>
         </Section>
