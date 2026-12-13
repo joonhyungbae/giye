@@ -19,7 +19,13 @@ a higher-share employment word (on the reference ledger, ``vfx``) hide the
 teaching post. No roster ``other`` row on that ledger carries two passing
 words, so the preference does not change a count there.
 
-Usage: ``giye normalize`` calls :func:`classify`. The ledger is not edited.
+Three clauses were added after the author judged every type×section cell on
+2026-12-14 (K1s ``section_form``, K1e ``education_award``, K1p
+``programme_line_kind``); each is described where it is applied.
+
+Usage: ``giye normalize`` calls :func:`classify`, then
+:func:`programme_line_kind` once P4 has linked CV rows to editions. The ledger
+is not edited.
 """
 
 from __future__ import annotations
@@ -33,6 +39,9 @@ from giye.extract.apply import PRIVATE_TITLE
 
 RULE_ID = "K1"
 SESSION_REASON = "roster_session"
+SECTION_FORM_REASON = "section_form"
+EDUCATION_AWARD_REASON = "education_award"
+PROGRAMME_LINE_REASON = "programme_line_kind"
 
 KINDS = (
     "solo_exhibition",
@@ -94,6 +103,32 @@ OVERRIDES = {
     ("award", "project"): "other",
 }
 
+# K1s: sections whose name is itself a presentation form. A row takes the
+# section's form when its type is one the author judged to carry no form in
+# that section (judgements of every K1 cell, 2026-12-14). Only judged cells
+# are listed: online_release x exhibition (K1-029) and award x exhibition
+# (K1-005) were judged right as they stand, so they are absent here.
+#   exhibition: other (K1-041: exhibition lines are exhibitions even without
+#     solo/group information, so group_exhibition)
+#   collection: other (K1-037: collection-section rows are holdings)
+#   festival: online_release (K1-030), award with no award wording (K1-006)
+#   performance: online_release (K1-032), festival (K1-019: a work performed
+#     at a festival)
+# ``other`` in the festival and performance sections already reached the same
+# kind through OTHER_KIND and keeps doing so here.
+SECTION_FORM = {
+    "exhibition": "group_exhibition",
+    "collection": "collection",
+    "festival": "festival",
+    "performance": "performance",
+}
+SECTION_FORMLESS = {
+    "exhibition": frozenset({"other"}),
+    "collection": frozenset({"other"}),
+    "festival": frozenset({"other", "online_release", "award"}),
+    "performance": frozenset({"other", "online_release", "festival"}),
+}
+
 OTHER_KIND = {
     "performance": "performance",
     "screening": "screening",
@@ -131,6 +166,13 @@ _SITE_DESC = re.compile(r"\bcollection in the\b", re.IGNORECASE)
 _SESSION = re.compile(r"(?<![가-힣])회차(?![가-힣])")
 _AWARD_WORD = re.compile(r"\baward\b", re.IGNORECASE)
 _GRANT_OR_STUDY = re.compile(r"grant|in support|scholarship|fellowship|stipend|장학", re.IGNORECASE)
+# K1s award wording. Hangul ``상`` counts only as the last syllable of a prize
+# word (대상, 우수상, 관객상 …), so 상영, 영상 and 영상제 do not match: the
+# lookahead refuses a following Hangul syllable, and 영상 has no listed prefix.
+_AWARD_WORDING = re.compile(
+    r"award|prize|winner|grand prix|수상|(?:대|본|우수|최우수|특별|관객|심사위원|작품|신인|장려|금|은|동)상(?![가-힣])",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -179,21 +221,48 @@ def _bare_prize(title: str) -> bool:
     return bool(_AWARD_WORD.search(title) and not _GRANT_OR_STUDY.search(title))
 
 
+def _award_wording(title: str) -> bool:
+    """True when the title says it is a prize (K1s). 상영, 영상, 영상제 are not prize words."""
+    return bool(_AWARD_WORDING.search(title or ""))
+
+
+def _section_form(activity_type: str, section: str, title: str) -> str | None:
+    """K1s: the section's presentation form when the type carries none there, else ``None``.
+
+    An ``award`` counts only when its title has no award wording.
+    """
+    if activity_type not in SECTION_FORMLESS.get(section, frozenset()):
+        return None
+    if activity_type == "award" and _award_wording(title):
+        return None
+    return SECTION_FORM[section]
+
+
 def kind_of(activity_type: str, section: str, title: str = "", venue: str = "") -> tuple[str, str]:
     """Return ``(kind, reason_id)`` for one CV row.
 
     A private section wins, except an award-word title on ``scholarship`` that
     does not also say grant or study: that row is ``award`` and stays hidden
-    via :func:`channel_of`. ``award``×``grant`` is funding. ``award``×``project``
-    and ``other``×``project`` stay ``other``.
+    via :func:`channel_of`. An ``award`` line in the ``education`` section is a
+    scholarship (K1e): ``funding``, hidden. ``award``×``grant`` is funding.
+    ``award``×``project`` and ``other``×``project`` stay ``other``. Then K1s:
+    a form section gives its form to a type that names none. Then a specific
+    type wins over the section.
     """
     if section == "scholarship" and activity_type == "award" and _bare_prize(title):
         return "award", "scholarship_bare_prize"
+    # K1e: a prize listed under education is a scholarship (author judgement
+    # K1-003, 2026-12-14: "이건 장학금"). It is hidden like the scholarship section.
+    if section == "education" and activity_type == "award":
+        return "funding", EDUCATION_AWARD_REASON
     if section in PRIVATE_KIND:
         return PRIVATE_KIND[section], "private_section"
     if (activity_type, section) in OVERRIDES:
         reason = "award_grant" if section == "grant" else "award_project"
         return OVERRIDES[(activity_type, section)], reason
+    form = _section_form(activity_type, section, title)
+    if form is not None:
+        return form, SECTION_FORM_REASON
     if activity_type in TYPE_KIND:
         return TYPE_KIND[activity_type], "type_wins"
     if section == "exhibition":
@@ -215,13 +284,16 @@ def kind_of(activity_type: str, section: str, title: str = "", venue: str = "") 
     return "other", "other_residual"
 
 
-def channel_of(section: str, title: str, role: str) -> str:
+def channel_of(section: str, title: str, role: str, activity_type: str = "") -> str:
     """Where a CV row is allowed to show. Kind does not choose this.
 
     Scholarship and service stay off both surfaces, as do scholarship-like
-    titles. Education, employment, teaching, and press are the background block.
+    titles and an award line in the education section (K1e: a scholarship).
+    Education, employment, teaching, and press are the background block.
     """
     if section in {"scholarship", "service"} or PRIVATE_TITLE.search(f"{title} {role}"):
+        return "hidden"
+    if section == "education" and activity_type == "award":
         return "hidden"
     if section in {"education", "employment", "teaching", "press"}:
         return "background"
@@ -371,10 +443,34 @@ def classify(rows: Sequence[Mapping[str, str]]) -> list[ActivityKind]:
             section = section_of(row.get("reviewer_note") or "")
             title = row.get("title") or ""
             role = row.get("role") or ""
-            kind, reason = kind_of(row.get("activity_type") or "", section, title, row.get("venue") or "")
-            out.append(ActivityKind(kind, reason, channel_of(section, title, role)))
+            activity_type = row.get("activity_type") or ""
+            kind, reason = kind_of(activity_type, section, title, row.get("venue") or "")
+            out.append(ActivityKind(kind, reason, channel_of(section, title, role, activity_type)))
         else:
             out.append(
                 roster_of(row.get("activity_type") or "", row.get("title") or "", row.get("role") or "", passing)
             )
     return out
+
+
+# K1p: kinds a programme's declared ``cv_line_kind`` may replace. A CV line that
+# names an admitted programme's edition (P4) and reads as an award or a
+# residency is the programme's own kind of participation, when the frame says so.
+PROGRAMME_REPLACEABLE = frozenset({"award", "residency"})
+
+
+def programme_line_kind(assigned: ActivityKind, line_kind: str) -> ActivityKind:
+    """K1p: replace an ``award`` or ``residency`` kind by the linked frame's ``cv_line_kind``.
+
+    ``line_kind`` is the ``cv_line_kind`` of the frame whose edition the row's
+    ``event_link`` names, or ``""`` when that frame declares none. The channel
+    stays: it is chosen by the section, not the kind. Example: the author judged
+    ZER01NE creator and alumni lines (K1-008, K1-009, K1-010, K1-049, K1-066,
+    2026-12-14) to be programme participation, neither awards nor residencies,
+    so that frame declares ``other``.
+    """
+    if not line_kind or assigned.kind not in PROGRAMME_REPLACEABLE:
+        return assigned
+    if line_kind not in KINDS:
+        raise ValueError(f"cv_line_kind {line_kind!r} is not one of the K1 kinds")
+    return ActivityKind(line_kind, PROGRAMME_LINE_REASON, assigned.channel)

@@ -54,6 +54,13 @@ count a returning person in every edition, so the sum is a different unit.
 archived page. The loader checks the role, the http(s) source, and that the
 quote contains the name. Country fill (G13) reads the names; this module
 does not decide a country.
+
+``cv_line_kind`` (optional) is one of the K1 activity kinds. A CV line that P4
+links to an edition of this frame, and that K1 would otherwise call ``award``
+or ``residency``, takes this kind (rule K1p, reason ``programme_line_kind``).
+It records how the programme itself frames participation, for example a
+creator-support platform whose selection is neither a prize nor a residency.
+An unknown kind is refused.
 """
 
 from __future__ import annotations
@@ -142,6 +149,8 @@ class Frame:
     collector: str = ""
     # Organiser and operator credits from the programme's own page (G13).
     operators: tuple[FrameOperator, ...] = ()
+    # K1p: the kind a linked CV award/residency line takes. Empty: no change.
+    cv_line_kind: str = ""
 
     def coverage(self, members_recorded: int | None = None) -> float | None:
         """Members recorded / max(declared size, members recorded), or ``None``.
@@ -256,6 +265,15 @@ def _frame(entry: object, path: Path) -> Frame:
     if declared_size is not None and not declared_source.startswith(("http://", "https://")):
         raise ValueError(f"{code}: roster_size_declared needs an http(s) roster_size_source (F4)")
     by_edition = declared_sizes_by_edition(code, entry.get("roster_size_declared_by_edition"))
+    # K1p reads this kind into activity_kind, so a word outside the vocabulary
+    # would put an undefined kind on the site. It is refused here.
+    # Imported here: giye.normalize.kinds imports giye.extract, which imports
+    # this package, so a module-level import would be circular.
+    from giye.normalize.kinds import KINDS
+
+    cv_line_kind = _text(entry.get("cv_line_kind"))
+    if cv_line_kind and cv_line_kind not in KINDS:
+        raise ValueError(f"{code}: cv_line_kind must be one of the K1 kinds, not {cv_line_kind!r}")
     return Frame(
         code=code,
         name_en=name_en,
@@ -271,6 +289,7 @@ def _frame(entry: object, path: Path) -> Frame:
         status=str(entry.get("status") or ""),
         collector=collector,
         operators=_operators(code, entry.get("operators")),
+        cv_line_kind=cv_line_kind,
     )
 
 

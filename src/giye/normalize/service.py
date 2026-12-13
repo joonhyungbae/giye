@@ -35,7 +35,7 @@ from giye.extract.paths import verified_cv_text
 from giye.field import Field
 from giye.ledger.io import read_csv, write_csv, write_text_atomic
 from giye.ledger.ledger import without_hidden
-from giye.normalize.kinds import KINDS, classify
+from giye.normalize.kinds import KINDS, classify, programme_line_kind
 from giye.normalize.language import LanguageModule, language_for, packaged_dir
 from giye.normalize.rules import (
     FLAG_RULES,
@@ -60,7 +60,9 @@ from giye.resolve.teams import team_like
 
 # 2026-10-08 adds K1 activity kind, and P4 reads [resolve.edition_only] (P4a)
 # after the shared regex. Three shared patterns are tightened (P4b). P1–P6 stay.
-RULES_VERSION = "2026-10-08"
+# 2026-12-14 adds K1 clauses K1s (section_form), K1e (education_award) and K1p
+# (programme_line_kind, after P4) from the author's judgement of every K1 cell.
+RULES_VERSION = "2026-12-14"
 ACT_FIELDS = [
     "activity_id",
     "ledger_id",
@@ -240,6 +242,7 @@ def _frame_rows(config: Config) -> list[dict[str, str]]:
             "source_url": frame.source_url,
             "years_covered": frame.years_covered,
             "decision": frame.eligibility.decision,
+            "cv_line_kind": frame.cv_line_kind,
         }
         for frame in load_frames(config.frames).frames
     ]
@@ -258,6 +261,33 @@ def _edition_of(
         return resolve_frame_edition(mem_code, codes, years, field=config.field_config)
 
     return edition
+
+
+def _line_kind_of(
+    frames: list[dict[str, str]], edition: Callable[[str], tuple[str, str | None] | None]
+) -> Callable[[str], str]:
+    """K1p: an ``event_link`` (a membership code) → its frame's ``cv_line_kind``, or ``""``.
+
+    The membership code is resolved to its registry frame the same way P6
+    resolves editions (field-file aliases included), so an aliased edition
+    follows its frame's declared kind too.
+    """
+    from giye.collect.frames import ADMITTED
+
+    # Only admitted frames speak for their lines (K1p names an admitted programme).
+    declared = {
+        row["code"]: row.get("cv_line_kind") or ""
+        for row in frames
+        if row.get("code") and (row.get("decision") or "included") in ADMITTED
+    }
+
+    def line_kind(link: str) -> str:
+        if not link or not any(declared.values()):
+            return ""
+        resolved = edition(link)
+        return declared.get(resolved[0], "") if resolved else ""
+
+    return line_kind
 
 
 @dataclass
@@ -406,11 +436,20 @@ def _activity_rows(
     links: dict[str, str],
     flags: dict[str, list[str]],
     edition_only_ids: set[str] | None = None,
+    line_kind_of: Callable[[str], str] | None = None,
 ) -> list[dict[str, str]]:
-    """One processed activity row per ledger row: P2 text, V1 place, entity ids, P4, P1, K1."""
+    """One processed activity row per ledger row: P2 text, V1 place, entity ids, P4, P1, K1.
+
+    K1p runs here, after classify, because it needs the P4 link: a CV row
+    linked to an edition of a frame that declares ``cv_line_kind`` takes that
+    kind when K1 called it ``award`` or ``residency``. Roster rows keep their
+    type (they are the edition itself, not a line about it).
+    """
     activity_out: list[dict[str, str]] = []
     assigned = classify(activities)
     for row, kind in zip(activities, assigned, strict=True):
+        if line_kind_of is not None and str(row.get("origin") or "").startswith("cv:"):
+            kind = programme_line_kind(kind, line_kind_of(links.get(row.get("activity_id", ""), "")))
         venue = norm_text(row.get("venue"))
         country, region = venue_places.get(venue, ("", ""))
         activity_id = row.get("activity_id", "")
@@ -712,7 +751,10 @@ def _report_text(
         "",
         (
             "activity_kind refines activity_type by cv_section. A private section wins, "
-            "except two bare-prize titles. Roster words are discovered from this run's "
+            "except two bare-prize titles; an award in the education section is funding (K1e). "
+            "A form section (exhibition, collection, festival, performance) gives its form to a "
+            "type that names none (K1s). A CV award or residency line linked (P4) to a frame that "
+            "declares cv_line_kind takes that kind (K1p). Roster words are discovered from this run's "
             "roster `other` rows, not taken from a fixed list. The ledger is not edited. "
             "Counts below are CV rows only (`origin` starts with `cv:`)."
         ),
@@ -735,12 +777,13 @@ def normalize(config: Config, *, venue_name_rules: str | None = None) -> Normali
     out.mkdir(parents=True, exist_ok=True)
 
     loaded = _read_inputs(config)
+    frame_edition = _edition_of(config, loaded.frame_rows)
     published = published_ids(
         loaded.artists,
         loaded.membership_rows,
         loaded.scope_rows,
         loaded.frame_rows,
-        _edition_of(config, loaded.frame_rows),
+        frame_edition,
         {row["code"]: row.get("decision") or "" for row in loaded.frame_rows if row.get("code")},
     )
     # T1 writes this beside the ledger. Absent → level 2 is the M1 rows of this run only.
@@ -764,7 +807,13 @@ def normalize(config: Config, *, venue_name_rules: str | None = None) -> Normali
         operators=_frame_operators(config),
     )
     activity_out = _activity_rows(
-        loaded.activities, venue_places, venue_result, links, flags, edition_only_ids
+        loaded.activities,
+        venue_places,
+        venue_result,
+        links,
+        flags,
+        edition_only_ids,
+        _line_kind_of(loaded.frame_rows, frame_edition),  # K1p, after P4
     )
     _stamp_country_fills(activity_out, venue_result.country_fills)
     attributes, filled, depth_counts = _derive_attributes(

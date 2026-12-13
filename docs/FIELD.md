@@ -133,6 +133,7 @@ YAML. Top level is a mapping. `frames` must be a list. `giye.collect.frames.load
 | `included_count` | integer | unset | no | At collect time, the number of roster rows. Publish overwrites the snapshot count from membership. |
 | `years_covered` | string | `""` | no | A single `YYYY` is the edition when a membership code equals the frame code. |
 | `status` | string | `""` | no | Passed through to the snapshot. The loader does not interpret it. |
+| `cv_line_kind` | string | `""` | no | One of the 18 K1 activity kinds; any other word is refused. A CV line that P4 links to an edition of this frame and that K1 calls `award` or `residency` takes this kind (K1p, reason `programme_line_kind`). Not copied into the snapshot. |
 | `eligibility` | mapping | — | yes | F1–F5. |
 
 Optional keys the loader drops and the snapshot still copies when present: `stage`, `last_fetched_at`, `edition_labels` (mapping of edition → label).

@@ -199,3 +199,21 @@ def test_unknown_decision_is_rejected(tmp_path: Path):
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ValueError, match="decision"):
         load_frames(path)
+
+
+def _with_line_kind(tmp_path: Path, kind: str) -> Path:
+    text = (FIXTURES / "frames_valid.yml").read_text(encoding="utf-8")
+    text = text.replace("    included_count: 2\n", f"    included_count: 2\n    cv_line_kind: {kind}\n")
+    path = tmp_path / "frames.yml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_cv_line_kind_is_loaded_and_defaults_to_empty(tmp_path: Path):
+    assert load_frames(FIXTURES / "frames_valid.yml").frames[0].cv_line_kind == ""
+    assert load_frames(_with_line_kind(tmp_path, "other")).frames[0].cv_line_kind == "other"
+
+
+def test_an_unknown_cv_line_kind_is_refused(tmp_path: Path):
+    with pytest.raises(ValueError, match="cv_line_kind"):
+        load_frames(_with_line_kind(tmp_path, "programme"))
