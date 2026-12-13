@@ -159,7 +159,7 @@ class ExtractSource:
 class ReleaseSettings:
     """``[release]``: the dataset deposit written by ``giye release``.
 
-    Defaults match the data-paper build. The open tier is CC BY 4.0.
+    The open tier defaults to CC BY 4.0; ``licence`` may also be CC-BY-NC-4.0 or CC0-1.0.
     ``commercial_use`` stays false: the restricted tier is not for commercial
     use. ``open_names`` stays false so a later hide request can still be
     honoured. ``pseudonym_secret`` is read only when ``pseudonym`` is

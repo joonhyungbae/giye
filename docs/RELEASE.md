@@ -15,7 +15,8 @@ Settings are the `[release]` table (docs/CONFIG.md). `open_names` (default false
 drops `name_ko` and `name_en` from the open roster. `pseudonym` is `per_release`
 (a new token each build) or `stable_hmac` (HMAC of the ledger id with
 `pseudonym_secret`, a file that must not live under `<data>/release/`).
-`licence` defaults to `CC-BY-4.0` (the open tier). `commercial_use` defaults to
+`licence` defaults to `CC-BY-4.0` (the open tier); `CC-BY-NC-4.0` and `CC0-1.0` are the
+other values the builder writes, and any other value stops the build. `commercial_use` defaults to
 false. `k` defaults to 10. `creator_family` and `creator_given` default to
 `Example` and `Archive`. `creator_orcid` defaults to empty: `CITATION.cff`
 then has no ORCID line, and the Zenodo creator entry keeps `TODO`.
@@ -23,7 +24,7 @@ then has no ORCID line, and the Zenodo creator entry keeps `TODO`.
 
 ## Two records
 
-`open/` is Zenodo record 1 (open, CC BY 4.0). `restricted/` is Zenodo record 2
+`open/` is Zenodo record 1 (open, under `licence`). `restricted/` is Zenodo record 2
 (restricted, access on request). `zenodo/open.zenodo.json` and
 `zenodo/restricted.zenodo.json` are the deposit metadata. They are not files of
 either record. `language` is `eng` because Zenodo takes one code; `notes`
@@ -38,7 +39,7 @@ into the paper. Paraphrase `open/README.md` and the Zenodo descriptions.
 <version>/
   open/                  record 1
     README.md            datasheet
-    LICENSE              CC BY 4.0 short notice
+    LICENSE              short notice of the configured licence
     CITATION.cff
     CODEBOOK.md
     DUA.md               full agreement, public so a requester can read it first

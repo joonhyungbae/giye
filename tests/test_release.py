@@ -11,6 +11,8 @@ import warnings
 from pathlib import Path
 from urllib.parse import quote
 
+import pytest
+
 from giye.config import ConfigWarning, load
 from giye.export.release import (
     Cell,
@@ -488,6 +490,44 @@ def test_fictitious_release_suppresses_small_cells_and_keeps_identifiers_out(tmp
     assert open_zenodo["creators"][0]["orcid"] == "TODO"
 
 
+def test_noncommercial_licence_reaches_every_open_text(tmp_path: Path):
+    _write_ledger(tmp_path)
+    path = _config(
+        tmp_path,
+        """
+open_names = false
+pseudonym = "per_release"
+licence = "CC-BY-NC-4.0"
+commercial_use = false
+k = 10
+""",
+    )
+    output = build_release(load(path), "nc", rng=random.Random(1)).output
+    readme = (output / "open" / "README.md").read_text(encoding="utf-8")
+    assert "licensed CC BY-NC 4.0" in readme and "CC BY 4.0" not in readme
+    assert "licensed CC BY-NC 4.0" in (output / "open" / "DUA.md").read_text(encoding="utf-8")
+    license_text = (output / "open" / "LICENSE").read_text(encoding="utf-8")
+    assert "Attribution-NonCommercial 4.0 International License" in license_text
+    assert "https://creativecommons.org/licenses/by-nc/4.0/legalcode" in license_text
+    assert "license: CC-BY-NC-4.0" in (output / "open" / "CITATION.cff").read_text(encoding="utf-8")
+    open_zenodo = json.loads((output / "zenodo" / "open.zenodo.json").read_text(encoding="utf-8"))
+    assert open_zenodo["license"] == "cc-by-nc-4.0"
+
+
+def test_unknown_licence_stops_the_build_before_writing(tmp_path: Path):
+    _write_ledger(tmp_path)
+    path = _config(
+        tmp_path,
+        """
+licence = "CC-BY-SA-4.0"
+""",
+    )
+    config = load(path)
+    with pytest.raises(ReleaseError, match="CC-BY-SA-4.0"):
+        build_release(config, "sa", rng=random.Random(1))
+    assert not (config.data / "release" / "sa").exists()
+
+
 def test_open_names_false_drops_the_name_columns(tmp_path: Path):
     _write_ledger(tmp_path)
     path = _config(
@@ -587,7 +627,7 @@ def test_production_config_reads_the_release_table():
     assert not caught
     assert config.release.open_names is False
     assert config.release.pseudonym == "per_release"
-    assert config.release.licence == "CC-BY-4.0"
+    assert config.release.licence == "CC-BY-NC-4.0"
     assert config.release.commercial_use is False
     assert config.release.k == 10
     assert config.release.ipw_path == "work/record_depth/ipw.csv"

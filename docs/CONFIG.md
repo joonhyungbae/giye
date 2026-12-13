@@ -179,7 +179,7 @@ Read by `giye release`. An omitted table keeps the defaults. `license` is an ali
 | `open_names` | bool | `false` | no | `giye.export.release`. When false, `roster_facts.csv` is written without `name_ko` and `name_en`. | `false` |
 | `pseudonym` | string | `"per_release"` | no | `per_release` draws a new token each build. `stable_hmac` is HMAC-SHA256 of the ledger id, truncated, and needs `pseudonym_secret`. | `"per_release"` |
 | `pseudonym_secret` | path | unset | yes, for `stable_hmac` | A file outside `<data>/release/`. Not read for `per_release`. | `"../data/work/release/pseudonym.key"` |
-| `licence` | string | `"CC-BY-4.0"` | no | Written into the manifest, the datasheet and the agreement. The open tier is CC BY 4.0. | `"CC-BY-4.0"` |
+| `licence` | string | `"CC-BY-4.0"` | no | Open-tier licence, written into the manifest, datasheet, agreement, `LICENSE`, `CITATION.cff` and Zenodo metadata. One of `CC-BY-4.0`, `CC-BY-NC-4.0`, `CC0-1.0`; another value stops the build. | `"CC-BY-NC-4.0"` |
 | `commercial_use` | bool | `false` | no | The data-use agreement. False says commercial use of the restricted tier is not allowed. | `false` |
 | `ipw_path` | path | unset | no | Relative to the data directory: a CSV of `ledger_id,weight` (inverse-probability weights for people with CV rows). When set, `restricted/people.csv` gains `cv_weight`, joined through the private key. | `"work/record_depth/ipw.csv"` |
 | `ipw_method` | string | `""` | no | The archive's own description of how the weights were made (model, clipping, remaining imbalance); copied into both codebooks. | `"Logistic model of having CV rows on …"` |

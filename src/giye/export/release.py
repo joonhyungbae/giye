@@ -59,6 +59,50 @@ from giye.ledger.schemas import split_pipe
 from giye.normalize.kinds import KINDS
 from giye.normalize.rules import load_snippet_classes, published_ids, record_depth
 
+
+@dataclass(frozen=True)
+class _Licence:
+    short: str  # how the datasheet and agreement name it
+    title: str  # the full name in the LICENSE notice
+    verb: str  # "licensed under" or "dedicated to the public domain under"
+    legalcode: str
+    zenodo: str  # Zenodo's licence id
+
+
+# Open-tier licences the builder can write. Only these three, because each needs its own notice
+# text and Zenodo id; another SPDX id stops the build instead of being written as CC BY 4.0.
+_LICENCES = {
+    "CC-BY-4.0": _Licence(
+        "CC BY 4.0",
+        "Creative Commons Attribution 4.0 International License",
+        "licensed under",
+        "https://creativecommons.org/licenses/by/4.0/legalcode",
+        "cc-by-4.0",
+    ),
+    "CC-BY-NC-4.0": _Licence(
+        "CC BY-NC 4.0",
+        "Creative Commons Attribution-NonCommercial 4.0 International License",
+        "licensed under",
+        "https://creativecommons.org/licenses/by-nc/4.0/legalcode",
+        "cc-by-nc-4.0",
+    ),
+    "CC0-1.0": _Licence(
+        "CC0 1.0",
+        "Creative Commons CC0 1.0 Universal Public Domain Dedication",
+        "dedicated to the public domain under",
+        "https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        "cc0-1.0",
+    ),
+}
+
+
+def _open_licence(settings: ReleaseSettings) -> _Licence:
+    try:
+        return _LICENCES[settings.licence]
+    except KeyError:
+        known = ", ".join(sorted(_LICENCES))
+        raise ReleaseError(f"[release] licence {settings.licence!r} is not one the builder can write ({known})") from None
+
 # D1–D5. k and the 90% bound are the CAREER.md figures; k is also [release].k.
 CONCENTRATION = 0.90
 SUPPRESSED = "suppressed"
@@ -1934,7 +1978,7 @@ aggregate — what kinds of activity were published about them. It is for
 description and reuse. It does not rank people, recommend anyone, or decide
 who should be invited.
 
-There are two records. This folder is the open record, licensed CC BY 4.0
+There are two records. This folder is the open record, licensed {_open_licence(settings).short}
 (`{licence}`). A second record holds person-level rows and is issued only
 after a request is reviewed. The agreement for that record is `DUA.md` in
 this folder.
@@ -2060,7 +2104,7 @@ staff-adjusted group-by of `roster_facts` also stops the build.
 
 ### Distribution
 
-The open record is CC BY 4.0. The restricted record is not redistributed. It
+The open record is {_open_licence(settings).short}. The restricted record is not redistributed. It
 goes to one recipient under `DUA.md`. The pseudonym key is not in either
 record.
 
@@ -2265,7 +2309,7 @@ This agreement covers the restricted record (`restricted/`). It is the text
 a requester reads before asking. It becomes binding when the author accepts
 the request and the recipient receives the files.
 
-The open record is a separate deposit. It is licensed CC BY 4.0.
+The open record is a separate deposit. It is licensed {_open_licence(settings).short}.
 
 By receiving the restricted files you agree:
 
@@ -2313,14 +2357,15 @@ def _count_rows(path: Path) -> int:
 
 
 def _license_notice(version: str, settings: ReleaseSettings) -> str:
-    """Short CC BY 4.0 notice. The legal code stays at the URL; it is not copied here."""
+    """Short licence notice. The legal code stays at the URL; it is not copied here."""
     who = f"{settings.creator_given} {settings.creator_family}".strip()
+    licence = _open_licence(settings)
     return (
         f"Giye open census tables, version {version}, by {who}.\n"
         "\n"
-        "This work is licensed under the Creative Commons Attribution 4.0 International License.\n"
+        f"This work is {licence.verb} the {licence.title}.\n"
         "\n"
-        "To view a copy of this license, visit https://creativecommons.org/licenses/by/4.0/legalcode\n"
+        f"To view a copy of this license, visit {licence.legalcode}\n"
     )
 
 
@@ -2344,7 +2389,7 @@ type: dataset
 title: "Giye open census of the Korean media art field"
 version: "{version}"
 date-released: {released}
-license: CC-BY-4.0
+license: {settings.licence}
 url: "{settings.site_url}"
 repository-code: "{settings.repository_url}"
 authors:
@@ -2429,7 +2474,7 @@ def _zenodo_records(version: str, settings: ReleaseSettings) -> tuple[dict, dict
             "included. Person-level rows and the name list are a separate record."
         ),
         "keywords": ["Korean media art", "census", "cultural programmes", "roster", "provenance"],
-        "license": "cc-by-4.0",
+        "license": _open_licence(settings).zenodo,
         "access_right": "open",
         "language": "eng",
         "version": version,
@@ -2497,6 +2542,7 @@ def build_release(
     if not VERSION_RE.fullmatch(version or ""):
         raise ReleaseError("version must be a short token of letters, digits, '.', '_' or '-'")
     settings = config.release
+    _open_licence(settings)  # an unknown licence stops the build before anything is written
     output = (config.data / "release" / version).resolve()
     key_path = (config.work / "release" / f"{version}_key.csv").resolve()
     if _is_inside(key_path, output):
