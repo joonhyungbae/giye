@@ -5,7 +5,7 @@
  * The page receives only what it draws. Rows carry no ids, no artist id, no build stamps and no
  * source type (every record is drawn the same). Each distinct source URL is listed once in
  * `sources`, and a row points at it by index; a person's records usually cite a few pages many
- * times (one CV page for 130 rows). Language labels (tag terms, country names, edition subtitles,
+ * times (one CV page for 130 rows). Language labels (tag terms, edition subtitles,
  * the "(예정)" role marker) are resolved here once for both languages, so the client only picks one
  * and the server's and browser's ICU data cannot disagree during hydration.
  */
@@ -57,8 +57,6 @@ export type ArtistPageData = {
     birth_source: number | null;
     active_since: number | null;
     active_since_derived: boolean;
-    countries: Bi[];
-    country_url: string | null;
     regions: Bi[];
     medium: Bi[];
     medium_derived: boolean;
@@ -110,18 +108,6 @@ function roleEn(role: string | null): string | null {
   if (!role) return null;
   const en = role.replace("(예정)", "(upcoming)");
   return en === role ? null : en;
-}
-
-/** Country name from an ISO 3166 code, in both languages, resolved once on the server. */
-function country(cc: string): Bi {
-  const name = (lang: string) => {
-    try {
-      return new Intl.DisplayNames([lang], { type: "region" }).of(cc) ?? cc;
-    } catch {
-      return cc;
-    }
-  };
-  return { ko: name("ko"), en: name("en") };
 }
 
 /** A link's host without "www.", its label on the page. */
@@ -325,8 +311,6 @@ export function shapeArtistPage(input: {
       birth_source: birthSource,
       active_since: artist.active_since,
       active_since_derived: Boolean(artist.derived?.active_since),
-      countries: (artist.countries ?? []).map(country),
-      country_url: artist.derived?.country?.url ?? null,
       regions: tag(artist.regions),
       medium: tag(artist.medium_tags),
       medium_derived: Boolean(artist.derived?.medium),

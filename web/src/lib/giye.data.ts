@@ -155,12 +155,35 @@ export function dataStamp(names: string[]): string {
     .join("|");
 }
 
+/**
+ * C17-1 (author decision 2026-12-14): the base country inferred for a person (`countries`, and its
+ * `derived.country` rule row, rule L1) is a derived profile value about a living person; it stays
+ * only in aggregate tables. The snapshot written by `giye publish` still carries it, so it is
+ * dropped here, at the one place the server reads artists.json, and no server function, page or
+ * payload can send it to a browser.
+ */
+const artistsCache: { stamp: string; value: Artist[] } = { stamp: "", value: [] };
+
+function readArtists(): Artist[] {
+  const stamp = dataStamp(["artists.json"]);
+  if (artistsCache.stamp !== stamp) {
+    const rows = readJson<(Artist & { countries?: unknown })[]>("artists.json", []);
+    artistsCache.value = rows.map(({ countries: _baseCountry, ...rest }) => {
+      if (!rest.derived?.country) return rest;
+      const { country: _countryRule, ...derived } = rest.derived;
+      return { ...rest, derived };
+    });
+    artistsCache.stamp = stamp;
+  }
+  return artistsCache.value.slice();
+}
+
 export function loadArtists(): Artist[] {
-  return readJson<Artist[]>("artists.json", []).filter((a) => a.status === "PUBLISHED");
+  return readArtists().filter((a) => a.status === "PUBLISHED");
 }
 
 export function loadAllArtists(): Artist[] {
-  return readJson<Artist[]>("artists.json", []);
+  return readArtists();
 }
 
 export function loadActivities(): Activity[] {

@@ -20,8 +20,6 @@ export type Artist = {
   /** Membership resolved against the frame registry: which event, which edition (year). */
   frame_editions?: { frame: string; edition: string | null; role?: string }[];
   verification: "UNVERIFIED" | "VERIFIED_BY_ARTIST" | "SELF_SUBMITTED";
-  /** ISO 3166 codes of where the artist's own CV says they are based (scripts/preprocess, rule L1). */
-  countries?: string[];
   /** Fields filled by preprocessing rather than read from a source row: rule and evidence URL. */
   derived?: Record<string, { rule: string; url?: string }>;
   /** found: the artist's own CV has been read · pending: a location is known, not read yet · none. */

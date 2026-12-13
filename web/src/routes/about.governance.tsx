@@ -16,7 +16,7 @@ export const Route = createFileRoute("/about/governance")({
       {
         name: "description",
         content:
-          "독립성 선언, 이해충돌 정책, 요청 처리 원칙(30일 내 답변). Independence, conflict-of-interest policy and request handling at Giye.",
+          "독립성 선언, 이해충돌 정책, 요청 처리 원칙(10일 안에 답변). Independence, conflict-of-interest policy and request handling at Giye.",
       },
       { property: "og:title", content: "운영 원칙 Governance — 기예 Giye" },
       {

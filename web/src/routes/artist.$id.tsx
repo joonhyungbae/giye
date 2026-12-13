@@ -502,35 +502,15 @@ function ArtistPage() {
                 </span>
               ))}
             </p>
-            {(artist.birth_year || artist.countries.length > 0) && (
+            {/* C17-1: no inferred base country on a person page; it stays only in aggregate tables. */}
+            {artist.birth_year && (
               <p className="mt-1 text-sm text-muted-foreground">
-                {artist.birth_year && (
-                  <span>
-                    {t("출생", "Born")} {artist.birth_year}
-                    {artist.birth_source != null && (
-                      <SourceRef
-                        index={artist.birth_source}
-                        url={sources[artist.birth_source].url}
-                      />
-                    )}
-                  </span>
-                )}
-                {artist.birth_year && artist.countries.length > 0 && " · "}
-                {artist.countries.length > 0 && (
-                  <span>
-                    {t("활동 기반", "Based in")} {tags(artist.countries)}
-                    {artist.country_url && (
-                      <a
-                        href={artist.country_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="ml-1.5 text-xs text-accent"
-                      >
-                        {t("작가 CV의 표기", "as the artist's CV states")}
-                      </a>
-                    )}
-                  </span>
-                )}
+                <span>
+                  {t("출생", "Born")} {artist.birth_year}
+                  {artist.birth_source != null && (
+                    <SourceRef index={artist.birth_source} url={sources[artist.birth_source].url} />
+                  )}
+                </span>
               </p>
             )}
             {summary.some((s) => s.note) && (

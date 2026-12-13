@@ -60,8 +60,8 @@ function RequestPage() {
                   "We read the CV at the address you gave and check it; the record changes with the next weekly update. A report alone does not change a record — the CV at that address is the evidence.",
                 )
               : t(
-                  "30일 내에 입력하신 이메일로 답변드립니다.",
-                  "You will receive a reply within 30 days.",
+                  "10일 안에 입력하신 이메일로 답변드립니다.",
+                  "You will receive a reply within 10 days.",
                 )}
         </p>
       </div>
@@ -73,8 +73,8 @@ function RequestPage() {
       <h1 className="text-3xl">{t("요청", "Request")}</h1>
       <p className="mt-3 text-muted-foreground">
         {t(
-          "계정 없이 보낼 수 있습니다. 30일 내 답변합니다. 문의: ",
-          "No account needed. We reply within 30 days. Contact: ",
+          "계정 없이 보낼 수 있습니다. 10일 안에 답변합니다. 문의: ",
+          "No account needed. We reply within 10 days. Contact: ",
         )}
         <a
           className="underline decoration-input underline-offset-4 hover:decoration-primary"
