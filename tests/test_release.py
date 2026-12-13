@@ -1611,7 +1611,7 @@ def test_software_commit_is_empty_without_git_or_outside_a_checkout(tmp_path: Pa
     # Without a commit the codebook names the repository; without a repository, the path.
     assert release._rules_pointer("https://example.org/archive", "") == (
         "Rule ids point at docs/RULES.md in the software repository (https://example.org/archive), "
-        "and there at docs/CAREER.md for D1–D5 and docs/EXPLORE.md for R1–R2."
+        "and there at docs/CAREER.md for D1–D5 and docs/EXPLORE.md for R1–R2 and docs/RELEASE.md for REL-GEO and the CV weight (IPW)."
     )
     assert "/blob/" not in release._rules_pointer("", COMMIT)
     _write_ledger(tmp_path)

@@ -2120,11 +2120,17 @@ def _datasheet(stats: dict, settings: ReleaseSettings, version: str, ledger_vers
 ## What this is
 
 This deposit is a census of participation in Korean media art programmes.
-It describes the admitted programmes, the institutions where at least
-{settings.k} people were active, and — in aggregate — when people entered
+It describes the admitted programmes, the institutions that the records of
+at least {settings.k} people name, and — in aggregate — when people entered
 the field and what kinds of activity were published about them. It is for
 description and reuse. It does not rank people, recommend anyone, or decide
 who should be invited.
+
+Words used here: the data paper calls the whole collection the register.
+In these files a row of `programmes.csv` is a programme (the software calls
+it a frame), `gy_id` is a person's permanent identifier, `pseudonym` is the
+code that changes with each release, and `operators` are a programme's
+organisers.
 
 This folder is the open record, licensed {_open_licence(settings).short} (`{licence}`). It holds
 programme and institution tables and disclosure-controlled aggregate tables.
@@ -2135,17 +2141,19 @@ names, and the career rows under {code} are not deposited.
 Researchers ask for them at {request}. The author reviews each request and
 provides the files under the agreement in `DUA.md`.
 
-People in this build: {people}. Editions: {stats["editions"]}. Rows of `programmes.csv`: {stats["programmes"]}.
+People in this version: {people}. Editions: {stats["editions"]}. Rows of `programmes.csv`: {stats["programmes"]}.
+A programme has more than one row when a strand of it is judged separately or when it lists
+its participants on two pages. Editions are counted per row.
 CV people: {stats["cv_people"]}. CV rows: {stats["cv_rows"]}.
 Roster years covered: {stats["years_covered"]["min"]}–{stats["years_covered"]["max"]}. Years in the CV tables are the years the CVs state, so they start earlier and may run past the last roster year.
 Counts a paper cites are in `stats.json`.{judgements_sentence}
 
 ## Who is included
 
-A person is counted when the public site would publish them: in scope, on an
-admitted roster (`included` or `adjacent`), with an http(s) source and a
-collection date, and with status empty, PUBLISHED or STAGED. People hidden
-by request are in no file. There is no cap on how many activities one
+A person is counted when {host} publishes them: the person is on the roster
+of an admitted programme (verdict `included` or `adjacent`), the roster fact
+has a source address and a collection date, and no written rule has set the
+entry aside as out of scope. People hidden by request are in no file. There is no cap on how many activities one
 person has. The roster is the population. A CV adds detail. It does not
 admit anyone.
 
@@ -2168,12 +2176,12 @@ without a source URL and a collection date is not published.
 | File | Where | What a row is |
 |---|---|---|
 | `programmes.csv` | open | One admitted programme: names, years, how participants are selected (in the language recorded), the verdict, source, organiser credit. |
-| `edition_year.csv` | open | First-timers by programme and year. Edition size is not a column value. |
+| `edition_year.csv` | open | First-timers by programme and year. The table does not give the size of an edition. |
 | `entry_generation.csv` | open | Field-entry generation by programme. |
 | `activity_kind_year.csv` | open | CV activity rows by kind and year. |
 | `venue_country_period.csv` | open | Those rows by KR / abroad / unresolved and five-year period. |
 | `record_depth.csv` | open | How full each published person's record is. |
-| `institutions.csv` | open | Venues with at least {settings.k} people. The count is rounded to 5. |
+| `institutions.csv` | open | Venues and funders that the records of at least {settings.k} people name, on any recorded line (education and employment lines included). The count is rounded to 5. |
 | `stats.json` | open | Headline counts for a paper. |
 | `roster_facts.csv` | request | One published person in one admitted roster edition: `gy_id`, programme, year, source URL, collection date, and `staff` (whether the person's role in that edition was a staff role). |
 | `roster_names.csv` | request | `gy_id`, Korean name, English name, aliases. |
@@ -2183,19 +2191,20 @@ without a source URL and a collection date is not published.
 CSV files are UTF-8, with a header and no index column. Column names are
 snake_case. Dates are `YYYY-MM-DD`. `CODEBOOK.md` defines every column of
 both sets. `MANIFEST.json` gives the sha256 and row count of every file in
-`open/` and `request/`, the rule ids, `k`, the ledger git hash, and the
-version and commit of the software that built the files.
+`open/` and `request/`, the rule ids, `k`, the git commit of the register's
+source files, and the version and commit of the software that built the files.
 
 Cells under {settings.k} people in the CV and record-depth tables are the
-token `suppressed`, never 0. Published counts are rounded to the nearest 5.
+token `suppressed`, never 0. Counts of people in the tables are rounded to the
+nearest 5. The totals above and the counts in `stats.json` (register totals and
+the author's judgement counts) are exact.
 A share is a whole percent computed from the rounded counts, so it does not
 reveal an exact total.
 A group that is at least 90% one value is `>=90` instead of an exact share.
 First-timers and entry generation do not use that token: a cell under
 {settings.k} is left out, and a larger cell is a rounded integer.
-`publishable` of `no` is dropped from the open CV tables and from
-`request/activities.csv`. A missing `publishable` is kept in both. It is
-not treated as `no`.
+A CV row that the register marks as not publishable is in no open table and
+not in `request/activities.csv`. A row without that mark is kept in both.
 
 ## Rights, licence and credits
 
@@ -2203,8 +2212,8 @@ not treated as `no`.
 
 ## How to cite
 
-Cite this record, not the software licence, when you use the tables. The
-software that built them is AGPL-3.0-only and does not license the data.
+Cite this record when you use the tables. The software that built them has
+its own licence (AGPL-3.0-only), which does not cover the data.
 
 > {settings.creator_family}, {settings.creator_given}. ({version[:4]}). {settings.title} (version {version}) [Data set]. {_citation_place(settings, site)}
 
@@ -2249,7 +2258,8 @@ scholarship and service) are not in the request activity file.{weight_compositio
 
 ### Preprocessing
 
-Derived values come from `giye normalize` and are read from `data/processed/`.
+Derived values (institution, country, activity kind, record depth) come from the
+software's normalisation step (`giye normalize`).
 The build does not change the register's source files. Entry year uses the earliest non-staff
 roster year (R1–R2), in five-year bins anchored at 2000. Staff are counted on
 their roster rows and stay out of the entry tables. `roster_facts.csv` marks
@@ -2258,8 +2268,8 @@ those rows in its `staff` column.
 A quantile is not published. If a suppressed cell in the CV or record-depth
 tables could be recovered by subtraction, further cells are suppressed until
 it cannot. If it still can, the build stops. The roster is public on
-{host}, so a suppressed cell that equals a staff-adjusted group-by of the
-roster facts also stops the build.
+{host}, so a suppressed cell that anyone could recount from the roster also
+stops the build.
 
 ### Distribution
 
@@ -2272,8 +2282,8 @@ Version (git commit) of the register's source files recorded on this build: `{le
 ### Maintenance
 
 An edition is collected when the programme publishes it. The maintainer
-rebuilds with `giye release`. A new version is a new directory. Older
-releases are not silently rewritten.
+rebuilds with `giye release`. A new version is published as a new version of
+this record. Published versions are not rewritten.
 """
 
 
@@ -2344,17 +2354,17 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/activity_kind_year.csv", "n_people", "string", "D1, D4", "Distinct people with such a row. The cell is suppressed when this is under k, even if n_rows is large."),
         ("open/activity_kind_year.csv", "n_rows", "string", "D4", "CV rows. Additive across kinds and years. Rounded, or suppressed with the cell."),
         ("open/activity_kind_year.csv", "share", "string", "D3, D4", f"Integer percent of the CV rows in that year, >=90, or suppressed. It is suppressed whenever any cell of that year is unpublished, also on a row whose own count is published. {_SHARE_FROM_ROUNDED}"),
-        ("open/activity_kind_year.csv", "suppressed", "string", "D1, D5", "yes, no, or bound."),
+        ("open/activity_kind_year.csv", "suppressed", "string", "D1, D5", "yes, no, or bound (the share is given as the bound >=90)."),
         ("open/venue_country_period.csv", "venue_country", "string", "V1", "KR, abroad (a country other than KR), or unresolved (no country)."),
         ("open/venue_country_period.csv", "period", "string", "R2", "Five-year period anchored at 2000, for example 2020-2024, or undated."),
         ("open/venue_country_period.csv", "n_people", "string", "D1, D4", "Distinct people. Not additive across groups."),
         ("open/venue_country_period.csv", "n_rows", "string", "D4", "CV rows. Additive across the three groups and, with kind × year, across a period."),
         ("open/venue_country_period.csv", "share", "string", "D3, D4", f"Integer percent of the CV rows in that period, >=90, or suppressed. It is suppressed whenever any cell of that period is unpublished, also on a row whose own count is published. {_SHARE_FROM_ROUNDED}"),
-        ("open/venue_country_period.csv", "suppressed", "string", "D1, D5", "yes, no, or bound."),
+        ("open/venue_country_period.csv", "suppressed", "string", "D1, D5", "yes, no, or bound (the share is given as the bound >=90)."),
         ("open/record_depth.csv", "record_depth", "string", "P6", "1 roster only, 2 practice trace, 3 link or active CV source, 4 standing CV extraction."),
         ("open/record_depth.csv", "n_people", "string", "D1, D4", "The levels partition published people."),
         ("open/record_depth.csv", "share", "string", "D3, D4", f"Integer percent of published people, >=90, or suppressed. {_SHARE_FROM_ROUNDED}"),
-        ("open/record_depth.csv", "suppressed", "string", "D1, D5", "yes, no, or bound. The people total is a published margin, so a single suppressed level forces another level to be suppressed."),
+        ("open/record_depth.csv", "suppressed", "string", "D1, D5", "yes, no, or bound (the share is given as the bound >=90). The people total is a published margin, so a single suppressed level forces another level to be suppressed."),
         ("open/institutions.csv", "venue_id", "string", "P3", "Kept only when unrounded n_artists is at least k."),
         ("open/institutions.csv", "name", "string", "P3", "Display name of the venue entity."),
         ("open/institutions.csv", "aliases", "string", "P3", "Pipe-separated aliases from venues.csv."),
@@ -2362,7 +2372,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/institutions.csv", "city", "string", "V1", "City, when the entity has one."),
         ("open/institutions.csv", "country", "string", "V1", "Country code, when the entity has one."),
         ("open/institutions.csv", "kr_region", "string", "G1–G6", f"Korean region of the entity. Empty when it has none or is outside Korea. Values: {regions}."),
-        ("open/institutions.csv", "n_artists", "string", "D4", "Distinct people, rounded to 5. The threshold uses the unrounded count."),
+        ("open/institutions.csv", "n_artists", "string", "D4", "Distinct people with any recorded line that names the institution, whether or not the line is released (education and employment lines count), rounded to 5. The threshold uses the unrounded count."),
         ("open/institutions.csv", "rules", "string", "V1–V12, G7–G13", "Rule ids that built the entity, as venues.csv records them."),
         ("request/roster_facts.csv", "gy_id", "string", "published id", "The person's permanent id, as on the site. Absent from people.csv and activities.csv."),
         ("request/roster_facts.csv", "frame_code", "string", "roster edition", "Membership code, usually PROGRAMME-YYYY."),
@@ -2370,7 +2380,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("request/roster_facts.csv", "year", "string", "R1", "Edition year from the membership code. Empty when the code has none."),
         ("request/roster_facts.csv", "source_url", "string", "published_ids", "The membership row's http(s) source, else the frame page."),
         ("request/roster_facts.csv", "collected_at", "string", "published_ids", "The membership row's collection date, else the person's."),
-        ("request/roster_facts.csv", "staff", "string", "R1", "1 when the person's role on that edition is a staff role, such as organiser, curator, jury or mentor (the role test of R1), else 0. The open entry tables count the first non-staff year, so they are rebuilt from the rows with 0."),
+        ("request/roster_facts.csv", "staff", "string", "R1", "1 when the person's role on that edition is a staff role, such as organiser, curator, juror, mentor or adviser (the role test of R1), else 0. The open entry tables count the first non-staff year, so they are rebuilt from the rows with 0."),
         ("request/roster_names.csv", "gy_id", "string", "published id", "The id on roster_facts.csv. One row per published person. Hidden people are absent."),
         ("request/roster_names.csv", "name_ko", "string", "artists.csv", "Korean name as recorded. Names are never in the open record."),
         ("request/roster_names.csv", "name_en", "string", "artists.csv", "English name as recorded."),
@@ -2392,7 +2402,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
                 "string",
                 "IPW",
                 (
-                    "Stabilized inverse-probability weight for a person with a CV activity row. "
+                    "Stabilised inverse-probability weight for a person with a CV activity row. "
                     "Empty when the person has no such row. Joined on the private ledger id, which is not a column."
                 ),
             )
@@ -2406,7 +2416,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("request/activities.csv", "venue_id", "string", "P3, D1", "Empty unless the venue is in institutions.csv."),
         ("request/activities.csv", "venue_country", "string", "V1", "Country code, or empty."),
         ("request/activities.csv", "venue_region", "string", "G1–G6", f"Korean region of the venue, or empty. Values: {regions}."),
-        ("request/activities.csv", "venue_kind", "string", "P3", "Kind of the venue entity, or empty."),
+        ("request/activities.csv", "venue_kind", "string", "P3", "What the venue text of the line names (rule V3): institution, funder, online, place_only (only a place), title_only (only a work title), unclassified (text the rules could not classify) or empty (no venue text)."),
         ("request/activities.csv", "funder_id", "string", "P3, D1", "Empty unless that funder entity is in institutions.csv."),
         ("request/activities.csv", "event_link", "string", "P4", "Frame or edition code, or empty. Not a URL."),
         ("request/activities.csv", "origin_type", "string", "K1", "cv or roster. The source id inside a cv: origin is not copied."),
@@ -2424,7 +2434,7 @@ def _ipw_codebook_note(method: str) -> list[str]:
     """
     return [
         "",
-        "`cv_weight` on `request/people.csv` is the stabilized inverse-probability",
+        "`cv_weight` on `request/people.csv` is the stabilised inverse-probability",
         "weight for a person who has a CV activity row (`origin` starting with `cv:`,",
         "channel `activity`, `publishable` not `no`), and empty otherwise. The weight",
         "file is joined on the private ledger id and written on the pseudonym. The",
@@ -2450,14 +2460,14 @@ def _rules_pointer(repository_url: str = "", commit: str = "") -> str:
     if repository and commit:
         return (
             f"Rule ids point at {repository}/blob/{commit}/docs/RULES.md, "
-            "and beside it at docs/CAREER.md for D1–D5 and docs/EXPLORE.md for R1–R2."
+            "and beside it at docs/CAREER.md for D1–D5 and docs/EXPLORE.md for R1–R2 and docs/RELEASE.md for REL-GEO and the CV weight (IPW)."
         )
     if repository:
         return (
             f"Rule ids point at docs/RULES.md in the software repository ({repository}), "
-            "and there at docs/CAREER.md for D1–D5 and docs/EXPLORE.md for R1–R2."
+            "and there at docs/CAREER.md for D1–D5 and docs/EXPLORE.md for R1–R2 and docs/RELEASE.md for REL-GEO and the CV weight (IPW)."
         )
-    return "Rule ids point at docs/RULES.md, and at docs/CAREER.md for D1–D5 and docs/EXPLORE.md for R1–R2."
+    return "Rule ids point at docs/RULES.md, and at docs/CAREER.md for D1–D5 and docs/EXPLORE.md for R1–R2 and docs/RELEASE.md for REL-GEO and the CV weight (IPW)."
 
 
 def _codebook_text(
@@ -2477,10 +2487,9 @@ def _codebook_text(
         "record-depth cell may be `suppressed` or `>=90` rather than a number.",
         rules_pointer or _rules_pointer(),
         "",
-        "Open CV tables (`activity_kind_year.csv`, `venue_country_period.csv`) and",
-        "`request/activities.csv` use one `publishable` rule. A row whose",
-        "`publishable` is `no` is dropped from all three. A missing or blank",
-        "`publishable` is not treated as `no` and is kept in all three.",
+        "The register marks some CV rows as not publishable. Such a row is in neither",
+        "open CV table (`activity_kind_year.csv`, `venue_country_period.csv`) and not in",
+        "`request/activities.csv`. A row without that mark is kept in all three.",
     ]
     if ipw:
         lines.extend(_ipw_codebook_note(ipw_method))
@@ -2537,7 +2546,7 @@ def _dua(settings: ReleaseSettings) -> str:
 
 This agreement covers the request files (`request/`): `roster_facts.csv`,
 `roster_names.csv`, `people.csv` and `activities.csv`. They are not
-deposited. It is the text a requester reads before asking. It becomes binding
+deposited. A requester reads this agreement before asking. It becomes binding
 when the author accepts the request and the recipient receives the files.
 
 The open record is the Zenodo deposit. It is licensed {_open_licence(settings).short}.
@@ -2548,7 +2557,7 @@ By receiving the request files you agree:
 2. No re-identification. You will not try to find out who a pseudonym in `people.csv` or `activities.csv` is, and you will not try to link those rows back to a person or to a `gy_id`.
 3. No linkage to identify people. You will not join these files to another dataset in order to identify a person. Joining to the open institution list on `venue_id` or `funder_id`, and to the open programme list on a programme code, is the use those columns were built for and is not identification of a person.
 4. No redistribution. You will not publish the files, share them, or deposit them. You may publish aggregates that themselves satisfy the disclosure rules in the codebook (k = {settings.k}, no cell under k, counts rounded to 5).
-5. Citation. You will cite the dataset as `CITATION.cff` in the open record and the data paper name it.
+5. Citation. You will cite the dataset in the form given in `CITATION.cff` of the open record, and the data paper that describes it.
 6. Deletion on request. If the provider asks you to delete the files, or a person asks through {host}/request and the provider passes that on, you will delete your copies, including backups you control.
 7. Contact. Requests and questions go to {host}/request.
 8. Security. You will store the files on an access-controlled device or an institutional server. You will not share them through a public cloud sharing link.
@@ -2637,8 +2646,14 @@ def _cff_plain(value: str) -> str:
 
 
 def _citation_place(settings: ReleaseSettings, site: str) -> str:
-    """Where the citation points: the DOI link when ``[release] doi`` is set, else the site."""
-    return f"https://doi.org/{settings.doi}" if settings.doi else site
+    """Where the citation points: the DOI link when ``[release] doi`` is set, else the site.
+
+    A Zenodo DOI names its publisher, as APA asks for a data set in a repository.
+    """
+    if not settings.doi:
+        return site
+    publisher = "Zenodo. " if settings.doi.startswith("10.5281/zenodo.") else ""
+    return f"{publisher}https://doi.org/{settings.doi}"
 
 
 def _doi_note(settings: ReleaseSettings) -> str:
@@ -2740,8 +2755,8 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
         "description": (
             "Programme, institution and summary tables for programmes in the Korean media-art "
             "field. Summary tables cover first entry, activity kind, country of activity and how "
-            "complete each record is, after small cells are removed or rounded. Institutions "
-            "above the same size threshold are included. Person-level files (roster rows, names "
+            "complete each record is, after cells under 10 people are removed and counts are rounded to five. "
+            "Institutions that the records of at least 10 people name are included. Person-level files (roster rows, names "
             f"and career rows) are not deposited; researchers request them at {request}. "
             + RIGHTS_SCOPE
             + " "
