@@ -1610,15 +1610,15 @@ def test_software_commit_is_empty_without_git_or_outside_a_checkout(tmp_path: Pa
     assert software_state()["commit"] == "" and software_state()["dirty"] is False
     # Without a commit the codebook names the repository; without a repository, the path.
     assert release._rules_pointer("https://example.org/archive", "") == (
-        "Rule ids point at docs/RULES.md in the software repository (https://example.org/archive) and, "
-        "for D1–D5 and R1–R2, docs/CAREER.md there."
+        "Rule ids point at docs/RULES.md in the software repository (https://example.org/archive), "
+        "and there at docs/CAREER.md for D1–D5 and docs/EXPLORE.md for R1–R2."
     )
     assert "/blob/" not in release._rules_pointer("", COMMIT)
     _write_ledger(tmp_path)
     output = build_release(load(_config(tmp_path)), "nogit", rng=random.Random(1)).output
     manifest = json.loads((output / "open" / "MANIFEST.json").read_text(encoding="utf-8"))
     assert manifest["software"]["commit"] == "" and manifest["software"]["dirty"] is False
-    assert "Rule ids point at docs/RULES.md and" in (output / "open" / "CODEBOOK.md").read_text(encoding="utf-8")
+    assert "Rule ids point at docs/RULES.md, and" in (output / "open" / "CODEBOOK.md").read_text(encoding="utf-8")
 
 
 def test_codebook_defines_the_coded_values(tmp_path: Path):

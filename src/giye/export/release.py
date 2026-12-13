@@ -2135,9 +2135,9 @@ names, and the career rows under {code} are not deposited.
 Researchers ask for them at {request}. The author reviews each request and
 provides the files under the agreement in `DUA.md`.
 
-People in this build: {people}. Editions: {stats["editions"]}. Roster frames: {stats["programmes"]}.
+People in this build: {people}. Editions: {stats["editions"]}. Rows of `programmes.csv`: {stats["programmes"]}.
 CV people: {stats["cv_people"]}. CV rows: {stats["cv_rows"]}.
-Years covered: {stats["years_covered"]["min"]}–{stats["years_covered"]["max"]}.
+Roster years covered: {stats["years_covered"]["min"]}–{stats["years_covered"]["max"]}. Years in the CV tables are the years the CVs state, so they start earlier and may run past the last roster year.
 Counts a paper cites are in `stats.json`.{judgements_sentence}
 
 ## Who is included
@@ -2340,13 +2340,13 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/activity_kind_year.csv", "year", "string", "K1", "Year of the CV row, or undated."),
         ("open/activity_kind_year.csv", "n_people", "string", "D1, D4", "Distinct people with such a row. The cell is suppressed when this is under k, even if n_rows is large."),
         ("open/activity_kind_year.csv", "n_rows", "string", "D4", "CV rows. Additive across kinds and years. Rounded, or suppressed with the cell."),
-        ("open/activity_kind_year.csv", "share", "string", "D3, D4", f"Integer percent of the CV rows in that year, >=90, or suppressed. {_SHARE_FROM_ROUNDED}"),
+        ("open/activity_kind_year.csv", "share", "string", "D3, D4", f"Integer percent of the CV rows in that year, >=90, or suppressed. It is suppressed whenever any cell of that year is unpublished, also on a row whose own count is published. {_SHARE_FROM_ROUNDED}"),
         ("open/activity_kind_year.csv", "suppressed", "string", "D1, D5", "yes, no, or bound."),
         ("open/venue_country_period.csv", "venue_country", "string", "V1", "KR, abroad (a country other than KR), or unresolved (no country)."),
         ("open/venue_country_period.csv", "period", "string", "R2", "Five-year period anchored at 2000, for example 2020-2024, or undated."),
         ("open/venue_country_period.csv", "n_people", "string", "D1, D4", "Distinct people. Not additive across groups."),
         ("open/venue_country_period.csv", "n_rows", "string", "D4", "CV rows. Additive across the three groups and, with kind × year, across a period."),
-        ("open/venue_country_period.csv", "share", "string", "D3, D4", f"Integer percent of the CV rows in that period, >=90, or suppressed. {_SHARE_FROM_ROUNDED}"),
+        ("open/venue_country_period.csv", "share", "string", "D3, D4", f"Integer percent of the CV rows in that period, >=90, or suppressed. It is suppressed whenever any cell of that period is unpublished, also on a row whose own count is published. {_SHARE_FROM_ROUNDED}"),
         ("open/venue_country_period.csv", "suppressed", "string", "D1, D5", "yes, no, or bound."),
         ("open/record_depth.csv", "record_depth", "string", "P6", "1 roster only, 2 practice trace, 3 link or active CV source, 4 standing CV extraction."),
         ("open/record_depth.csv", "n_people", "string", "D1, D4", "The levels partition published people."),
@@ -2442,17 +2442,19 @@ def _rules_pointer(repository_url: str = "", commit: str = "") -> str:
     repository. Without a repository URL it names the path only.
     """
     repository = (repository_url or "").rstrip("/")
+    # D1–D5 are defined in docs/CAREER.md and R1–R2 in docs/EXPLORE.md; the
+    # sentence named CAREER.md for both until a reader of the deposit looked.
     if repository and commit:
         return (
-            f"Rule ids point at {repository}/blob/{commit}/docs/RULES.md and, for D1–D5 and R1–R2, "
-            "docs/CAREER.md beside it."
+            f"Rule ids point at {repository}/blob/{commit}/docs/RULES.md, "
+            "and beside it at docs/CAREER.md for D1–D5 and docs/EXPLORE.md for R1–R2."
         )
     if repository:
         return (
-            f"Rule ids point at docs/RULES.md in the software repository ({repository}) and, for D1–D5 and R1–R2, "
-            "docs/CAREER.md there."
+            f"Rule ids point at docs/RULES.md in the software repository ({repository}), "
+            "and there at docs/CAREER.md for D1–D5 and docs/EXPLORE.md for R1–R2."
         )
-    return "Rule ids point at docs/RULES.md and, for D1–D5 and R1–R2, docs/CAREER.md."
+    return "Rule ids point at docs/RULES.md, and at docs/CAREER.md for D1–D5 and docs/EXPLORE.md for R1–R2."
 
 
 def _codebook_text(
@@ -2544,7 +2546,7 @@ By receiving the request files you agree:
 3. No linkage to identify people. You will not join these files to another dataset in order to identify a person. Joining to the open institution list on `venue_id` or `funder_id`, and to the open programme list on a programme code, is the use those columns were built for and is not identification of a person.
 4. No redistribution. You will not publish the files, share them, or deposit them. You may publish aggregates that themselves satisfy the disclosure rules in the codebook (k = {settings.k}, no cell under k, counts rounded to 5).
 5. Citation. You will cite the dataset as `CITATION.cff` in the open record and the data paper name it.
-6. Deletion on request. If Giye asks you to delete the files, or a person asks through {host}/request and Giye passes that on, you will delete your copies, including backups you control.
+6. Deletion on request. If the provider asks you to delete the files, or a person asks through {host}/request and the provider passes that on, you will delete your copies, including backups you control.
 7. Contact. Requests and questions go to {host}/request.
 8. Security. You will store the files on an access-controlled device or an institutional server. You will not share them through a public cloud sharing link.
 9. Term. You will delete the files when the research ends or three years after you receive them, whichever comes first, and you will confirm the deletion to the provider in writing.
