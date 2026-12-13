@@ -528,7 +528,8 @@ k = 10
     )
     output = build_release(load(path), "nc", rng=random.Random(1)).output
     readme = (output / "open" / "README.md").read_text(encoding="utf-8")
-    assert "licensed CC BY-NC 4.0" in readme and "CC BY 4.0" not in readme
+    # "CC BY 4.0" also appears in the GeoNames credit, which is GeoNames' own licence.
+    assert "licensed CC BY-NC 4.0" in readme and "licensed CC BY 4.0" not in readme
     assert "licensed CC BY-NC 4.0" in (output / "open" / "DUA.md").read_text(encoding="utf-8")
     license_text = (output / "open" / "LICENSE").read_text(encoding="utf-8")
     assert "Attribution-NonCommercial 4.0 International License" in license_text
@@ -1155,3 +1156,19 @@ ipw_path = "work/record_depth/missing.csv"
         assert "ipw" in str(exc)
     else:
         raise AssertionError("a missing ipw file was accepted")
+
+
+def test_open_texts_state_the_rights_scope_and_geonames_credit(tmp_path: Path):
+    """REL-RIGHTS: README, LICENSE and the Zenodo description say what the licence covers."""
+    from giye.export.release import RIGHTS_SCOPE
+
+    _write_ledger(tmp_path)
+    output = build_release(load(_config(tmp_path)), "rights", rng=random.Random(1)).output
+    open_dir = output / "open"
+    readme = (open_dir / "README.md").read_text(encoding="utf-8")
+    assert "## Rights, licence and credits" in readme
+    assert RIGHTS_SCOPE in readme and "GeoNames" in readme
+    assert RIGHTS_SCOPE in (open_dir / "LICENSE").read_text(encoding="utf-8")
+    zenodo = json.loads((output / "zenodo" / "open.zenodo.json").read_text(encoding="utf-8"))
+    assert RIGHTS_SCOPE in zenodo["description"]
+    assert "large language model" in zenodo["description"]

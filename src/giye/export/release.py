@@ -1940,6 +1940,7 @@ def _datasheet(stats: dict, settings: ReleaseSettings, version: str, ledger_vers
     site = settings.site_url
     host = _site_host(site)
     request = f"{site}/request" if site else ""
+    request_page = request or "the site's request page"
     code = _code_phrase(settings)
     commercial_sentence = (
         "Commercial use of the request files is granted by the configured agreement."
@@ -2030,6 +2031,10 @@ First-timers and entry generation do not use that token: a cell under
 `publishable` of `no` is dropped from the open CV tables and from
 `request/activities.csv`. A missing `publishable` is kept in both. It is
 not treated as `no`.
+
+## Rights, licence and credits
+
+{RIGHTS_SCOPE} {RIGHTS_REST}{request_page}.
 
 ## How to cite
 
@@ -2344,6 +2349,26 @@ def _count_rows(path: Path) -> int:
         return max(sum(1 for _ in csv.reader(handle)) - 1, 0)
 
 
+# REL-RIGHTS (legal debate C08, 2026-12-14): what the open licence covers and what it
+# does not. CC licences exclude privacy and personality rights from the grant (CC 4.0
+# s. 2(b)(1)) and facts carry no copyright, so the notice says so plainly; GeoNames
+# (CC BY 4.0) requires attribution for the place data used in normalisation.
+RIGHTS_SCOPE = (
+    "The licence covers the author's rights in these tables (the selection of programmes "
+    "under written rules, identifiers, derived and aggregate tables, and any database "
+    "producer's right) and in the documentation. The author claims no rights in the "
+    "underlying facts or in the programmes' pages."
+)
+RIGHTS_REST = (
+    "The licence grants no permission under data-protection, privacy or personality-rights "
+    "law; anyone who identifies, profiles or contacts people named on the cited pages needs "
+    "their own legal basis. Place names and administrative units in institutions.csv were "
+    "normalised with data from GeoNames (geonames.org), CC BY 4.0; values were selected and "
+    "modified. Programme facts come from the pages named in programmes.csv, with operators "
+    "credited there. Rows can contain transcription or identity errors; report them at "
+)
+
+
 def _license_notice(version: str, settings: ReleaseSettings) -> str:
     """Short licence notice. The legal code stays at the URL; it is not copied here."""
     who = f"{settings.creator_given} {settings.creator_family}".strip()
@@ -2354,6 +2379,8 @@ def _license_notice(version: str, settings: ReleaseSettings) -> str:
         f"This work is {licence.verb} the {licence.title}.\n"
         "\n"
         f"To view a copy of this license, visit {licence.legalcode}\n"
+        "\n"
+        f"{RIGHTS_SCOPE} {RIGHTS_REST.split(';')[0]}.\n"
     )
 
 
@@ -2457,7 +2484,13 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
             "field. Summary tables cover first entry, activity kind, country of activity and how "
             "complete each record is, after small cells are removed or rounded. Institutions "
             "above the same size threshold are included. Person-level files (roster rows, names "
-            f"and career rows) are not deposited; researchers request them at {request}."
+            f"and career rows) are not deposited; researchers request them at {request}. "
+            + RIGHTS_SCOPE
+            + " "
+            + RIGHTS_REST.split(";")[0]
+            + ". CV lines were read into dated activity rows by a large language model "
+            "(Claude, Anthropic); normalisation rules were reviewed by AI agents and judged by "
+            "the author before use."
         ),
         "keywords": ["Korean media art", "census", "cultural programmes", "provenance"],
         "license": _open_licence(settings).zenodo,
