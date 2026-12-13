@@ -21,9 +21,9 @@ from giye.export.release import (
     build_release,
     name_tokens,
     open_name_leaks,
+    open_person_level_leaks,
     quantile_allowed,
     restricted_leaks,
-    url_embeds_name,
 )
 from giye.ledger.io import write_csv
 from giye.ledger.schemas import (
@@ -98,7 +98,7 @@ frames:
 def _config(tmp_path: Path, release: str = "") -> Path:
     if not release:
         release = """
-open_names = true
+open_names = false
 pseudonym = "per_release"
 licence = "CC-BY-4.0"
 commercial_use = false
@@ -305,7 +305,7 @@ def _write_ledger(tmp_path: Path) -> None:
             "publishable": "no",
         }
     )
-    # Activity-channel row the open CV tables and the restricted file both drop.
+    # Activity-channel row the open CV tables and the request activities file both drop.
     cv_rows.append(
         {
             "ledger_id": "LED-0001",
@@ -391,7 +391,9 @@ def test_fictitious_release_suppresses_small_cells_and_keeps_identifiers_out(tmp
     _write_ledger(tmp_path)
     result = build_release(load(_config(tmp_path)), "v1", rng=random.Random(1))
     output = result.output
-    roster = _rows(output / "open" / "roster_facts.csv")
+    assert not (output / "open" / "roster_facts.csv").exists()
+    roster = _rows(output / "request" / "roster_facts.csv")
+    assert list(roster[0]) == ["gy_id", "frame_code", "programme", "year", "source_url", "collected_at"]
     assert len(roster) == 15
     assert {row["programme"] for row in roster} == {"EXAMPLE-ALPHA"}
     assert sum(row["year"] == "2020" for row in roster) == 12
@@ -426,8 +428,8 @@ def test_fictitious_release_suppresses_small_cells_and_keeps_identifiers_out(tmp
     assert [row["venue_id"] for row in institutions] == ["VEN-BIG"]
     assert institutions[0]["n_artists"] == "10"
 
-    people = _rows(output / "restricted" / "people.csv")
-    activities = _rows(output / "restricted" / "activities.csv")
+    people = _rows(output / "request" / "people.csv")
+    activities = _rows(output / "request" / "activities.csv")
     assert list(people[0]) == [
         "pseudonym",
         "entry_year",
@@ -448,29 +450,52 @@ def test_fictitious_release_suppresses_small_cells_and_keeps_identifiers_out(tmp
     assert {row["origin_type"] for row in activities} == {"cv", "roster"}
     assert all(row["year"] != "1999" for row in activities)
     assert "award" not in {row["activity_kind"] for row in activities}
-    names = _rows(output / "restricted" / "roster_names.csv")
+    names = _rows(output / "request" / "roster_names.csv")
     assert list(names[0]) == ["gy_id", "name_ko", "name_en", "aliases"]
     assert len(names) == 15
     assert not (output / "open" / "roster_names.csv").exists()
     assert not (output / "docs").exists()
+    assert sorted(path.name for path in (output / "request").iterdir()) == [
+        "CODEBOOK.md",
+        "MANIFEST.json",
+        "README.md",
+        "activities.csv",
+        "people.csv",
+        "roster_facts.csv",
+        "roster_names.csv",
+    ]
     assert not result.key_path.is_relative_to(output)
     key = _rows(result.key_path)
     assert {row["pseudonym"] for row in key} == {row["pseudonym"] for row in people}
     assert "GY-000001" in {row["gy_id"] for row in key}
 
     manifest = json.loads((output / "open" / "MANIFEST.json").read_text(encoding="utf-8"))
-    assert (output / "restricted" / "MANIFEST.json").read_bytes() == (output / "open" / "MANIFEST.json").read_bytes()
-    digest = hashlib.sha256((output / "open" / "roster_facts.csv").read_bytes()).hexdigest()
-    assert manifest["files"]["open/roster_facts.csv"]["sha256"] == digest
-    assert manifest["files"]["restricted/roster_names.csv"]["rows"] == 15
+    assert (output / "request" / "MANIFEST.json").read_bytes() == (output / "open" / "MANIFEST.json").read_bytes()
+    digest = hashlib.sha256((output / "request" / "roster_facts.csv").read_bytes()).hexdigest()
+    assert manifest["files"]["request/roster_facts.csv"]["sha256"] == digest
+    assert manifest["files"]["request/roster_facts.csv"]["rows"] == 15
+    assert manifest["files"]["request/roster_names.csv"]["rows"] == 15
+    assert manifest["files"]["open/programmes.csv"]["rows"] == 2
+    assert "open/roster_facts.csv" not in manifest["files"]
     assert "open/MANIFEST.json" not in manifest["files"]
+    assert not any(name.startswith(("restricted/", "zenodo/")) for name in manifest["files"])
+    assert manifest["tiers"] == {"open": "zenodo", "request": "provided by the author on request; not deposited"}
+    assert "REL-GEO" in manifest["rule_ids"] and "REL-URL" not in manifest["rule_ids"]
     assert manifest["k"] == 10
     assert "D1" in manifest["rule_ids"]
     dua = (output / "open" / "DUA.md").read_text(encoding="utf-8")
     assert "TODO" not in dua
     assert "CC BY 4.0" in dua
     assert "Commercial use is not allowed." in dua
-    assert "exempt" not in dua.lower()
+    assert "request files" in dua and "restricted record" not in dua
+    assert "8. Security." in dua and "9. Term." in dua and "10. Parties." in dua
+    assert "The provider is Archive Example, the person named in `CITATION.cff`." in dua
+    for text in (dua, _text(output / "open"), _text(output / "request")):
+        for word in ("exempt", "anonymous", "anonymised"):
+            assert word not in text.lower()
+    readme = (output / "open" / "README.md").read_text(encoding="utf-8")
+    assert "It has no person-level rows." in readme
+    assert "career rows under a code that changes with each release are not deposited" in readme
     license_text = (output / "open" / "LICENSE").read_text(encoding="utf-8")
     assert "https://creativecommons.org/licenses/by/4.0/legalcode" in license_text
     assert "by Archive Example." in license_text
@@ -482,11 +507,10 @@ def test_fictitious_release_suppresses_small_cells_and_keeps_identifiers_out(tmp
     assert "ipw" not in stats
     assert stats["programmes"] == 2
     open_zenodo = json.loads((output / "zenodo" / "open.zenodo.json").read_text(encoding="utf-8"))
-    restricted_zenodo = json.loads((output / "zenodo" / "restricted.zenodo.json").read_text(encoding="utf-8"))
     assert open_zenodo["upload_type"] == "dataset" and open_zenodo["license"] == "cc-by-4.0"
     assert open_zenodo["access_right"] == "open"
-    assert restricted_zenodo["access_right"] == "restricted"
-    assert "Commercial use is not allowed" in restricted_zenodo["access_conditions"]
+    assert "not deposited" in open_zenodo["description"]
+    assert all(item["scheme"] != "doi" for item in open_zenodo["related_identifiers"])
     assert open_zenodo["creators"][0]["orcid"] == "TODO"
 
 
@@ -528,23 +552,96 @@ licence = "CC-BY-SA-4.0"
     assert not (config.data / "release" / "sa").exists()
 
 
-def test_open_names_false_drops_the_name_columns(tmp_path: Path):
+def test_names_stay_out_of_open_and_out_of_the_request_roster(tmp_path: Path):
     _write_ledger(tmp_path)
-    path = _config(
-        tmp_path,
-        """
-open_names = false
+    result = build_release(load(_config(tmp_path)), "nonames", rng=random.Random(1))
+    header = (result.output / "request" / "roster_facts.csv").read_text(encoding="utf-8").splitlines()[0]
+    assert "name_ko" not in header and "name_en" not in header
+    assert "예시인물" not in _text(result.output / "open")
+    assert "Example Person" not in _text(result.output / "open")
+    assert "예시인물01" in (result.output / "request" / "roster_names.csv").read_text(encoding="utf-8")
+
+
+def test_open_names_true_stops_the_build(tmp_path: Path):
+    """REL-GEO: names are request-only, so the switch that put them in open/ is refused."""
+    _write_ledger(tmp_path)
+    config = load(
+        _config(
+            tmp_path,
+            """
+open_names = true
 pseudonym = "per_release"
 licence = "CC-BY-4.0"
 commercial_use = false
 k = 10
 """,
+        )
     )
-    result = build_release(load(path), "nonames", rng=random.Random(1))
-    header = (result.output / "open" / "roster_facts.csv").read_text(encoding="utf-8").splitlines()[0]
-    assert "name_ko" not in header and "name_en" not in header
-    assert "예시인물" not in _text(result.output / "open")
-    assert "Example Person" not in _text(result.output / "open")
+    with pytest.raises(ReleaseError, match="request-only"):
+        build_release(config, "names", rng=random.Random(1))
+    assert not (config.data / "release" / "names").exists()
+    assert not (config.data / "release" / ".names.tmp").exists()
+
+
+def test_no_restricted_directory_and_no_restricted_deposit_metadata(tmp_path: Path):
+    _write_ledger(tmp_path)
+    output = build_release(load(_config(tmp_path)), "tiers", rng=random.Random(1)).output
+    assert sorted(path.name for path in output.iterdir()) == ["open", "request", "zenodo"]
+    assert not (output / "restricted").exists()
+    assert [path.name for path in (output / "zenodo").iterdir()] == ["open.zenodo.json"]
+    assert not (output / "zenodo" / "restricted.zenodo.json").exists()
+    assert "restricted" not in _text(output / "open").lower()
+    assert "TODO-restricted" not in (output / "zenodo" / "open.zenodo.json").read_text(encoding="utf-8")
+
+
+def test_open_files_have_no_person_column_and_no_person_id(tmp_path: Path):
+    """REL-GEO on a real build: no gy_id-like column in an open CSV, no GY- id in any open file."""
+    _write_ledger(tmp_path)
+    output = build_release(load(_config(tmp_path)), "geo", rng=random.Random(1)).output
+    person_columns = {"gy_id", "pseudonym", "ledger_id", "name_ko", "name_en"}
+    for path in sorted((output / "open").iterdir()):
+        text = path.read_text(encoding="utf-8")
+        assert "GY-0" not in text, path.name
+        if path.suffix == ".csv":
+            header = set(text.splitlines()[0].split(","))
+            allowed = {"name_ko", "name_en"} if path.name == "programmes.csv" else set()
+            assert not (header & person_columns) - allowed, path.name
+    assert "GY-0" not in (output / "zenodo" / "open.zenodo.json").read_text(encoding="utf-8")
+    assert "GY-000001" in (output / "request" / "roster_facts.csv").read_text(encoding="utf-8")
+
+
+def test_rel_geo_rejects_a_person_column_or_a_person_id():
+    assert open_person_level_leaks({"programmes.csv": ["code", "name_ko", "name_en"]}, {}) == []
+    assert open_person_level_leaks({"edition_year.csv": ["gy_id", "year"]}, {}) == [
+        "open/edition_year.csv has person-level columns ['gy_id']"
+    ]
+    assert open_person_level_leaks({"institutions.csv": ["name_en", "pseudonym"]}, {}) == [
+        "open/institutions.csv has person-level columns ['name_en', 'pseudonym']"
+    ]
+    assert open_person_level_leaks({}, {"README.md": "See GY-000042 for an example."}) == [
+        "open/README.md contains a person id"
+    ]
+    assert open_person_level_leaks({}, {"README.md": "XX-000042"}, id_prefix="XX") == [
+        "open/README.md contains a person id"
+    ]
+    assert open_person_level_leaks({}, {"README.md": "gy_id, GY-12, EXAMPLE-ALPHA-2020"}) == []
+
+
+def test_rel_geo_stops_a_build_whose_open_text_carries_a_person_id(tmp_path: Path):
+    _write_ledger(tmp_path)
+    frames = tmp_path / "frames.yml"
+    config_path = _config(tmp_path)
+    frames.write_text(
+        frames.read_text(encoding="utf-8").replace(
+            "Residents are selected by an open call and a jury.",
+            "Residents such as GY-000003 are selected by an open call and a jury.",
+        ),
+        encoding="utf-8",
+    )
+    config = load(config_path)
+    with pytest.raises(ReleaseError, match="REL-GEO"):
+        build_release(config, "geo-id", rng=random.Random(1))
+    assert not (config.data / "release" / "geo-id").exists()
 
 
 def test_stable_hmac_repeats_and_per_release_follows_the_rng(tmp_path: Path):
@@ -555,7 +652,7 @@ def test_stable_hmac_repeats_and_per_release_follows_the_rng(tmp_path: Path):
         _config(
             tmp_path,
             f"""
-open_names = true
+open_names = false
 pseudonym = "stable_hmac"
 pseudonym_secret = "{secret.as_posix()}"
 licence = "CC-BY-4.0"
@@ -642,7 +739,7 @@ def test_staff_adjusted_cells_and_publishable_are_symmetric(tmp_path: Path):
     """Under-k roster cells are absent. A staff-adjusted count at or above k is rounded.
 
     A CV kind × year cell under k stays suppressed. publishable no is absent
-    from the open CV table and from restricted activities. A missing
+    from the open CV table and from request activities. A missing
     publishable is kept in both.
     """
     _write_ledger(tmp_path)
@@ -801,14 +898,15 @@ k = 10
     residency = next(row for row in kinds if row["activity_kind"] == "residency")
     assert residency["suppressed"] == "yes"
     assert all(row["activity_kind"] != "award" for row in kinds)
-    activities = _rows(output / "restricted" / "activities.csv")
+    activities = _rows(output / "request" / "activities.csv")
     assert all(row["year"] != "1999" for row in activities)
     assert any(row["year"] == "2012" and row["activity_kind"] == "residency" for row in activities)
-    names = _rows(output / "restricted" / "roster_names.csv")
+    names = _rows(output / "request" / "roster_names.csv")
     assert list(names[0]) == ["gy_id", "name_ko", "name_en", "aliases"]
     assert len(names) == 16
     assert not (output / "open" / "roster_names.csv").exists()
-    header = (output / "open" / "roster_facts.csv").read_text(encoding="utf-8").splitlines()[0]
+    assert not (output / "open" / "roster_facts.csv").exists()
+    header = (output / "request" / "roster_facts.csv").read_text(encoding="utf-8").splitlines()[0]
     assert "name_ko" not in header
     assert "Example Person" not in _text(output / "open")
     beta = next(row for row in _rows(output / "open" / "programmes.csv") if row["code"] == "EXAMPLE-BETA")
@@ -831,16 +929,10 @@ def test_name_tokens_keep_hangul_syllables_and_reversed_latin_parts():
     assert name_tokens("Anna") == {"anna"}
     assert name_tokens("Haneul Kim") == {"haneulkim", "kimhaneul"}
     assert name_tokens("TIME+") == {"time"}
-    assert url_embeds_name("https://example.org/artists/kim-haneul", name_tokens("Haneul Kim"))
-    encoded = "https://example.org/artists/" + quote("김하늘")
-    assert url_embeds_name(encoded, name_tokens("김하늘"))
-    assert not url_embeds_name("https://example.org/ann", name_tokens("Ann"))
-    # The smashed programme slug contains the four-letter name. REL-URL withholds
-    # that person's own row. The open-file check does not, because the label is
-    # the whole slug, not the name.
-    assert url_embeds_name("https://example.org/apedock/", name_tokens("DOCK"))
+    # The programme slug contains the four-letter name. The open-file check does
+    # not report it, because the label is the whole slug, not the name.
     assert open_name_leaks(
-        {"roster_facts.csv": (["source_url"], [{"source_url": "https://example.org/apedock/"}])},
+        {"programmes.csv": (["source_url"], [{"source_url": "https://example.org/apedock/"}])},
         {},
         name_tokens("DOCK"),
     ) == []
@@ -855,11 +947,17 @@ def test_name_tokens_keep_hangul_syllables_and_reversed_latin_parts():
     prose = open_name_leaks({}, {"NOTE.md": "The artist is Haneul Kim."}, name_tokens("Haneul Kim"))
     assert prose == ["open/NOTE.md contains a published name"]
     dock = open_name_leaks(
-        {"roster_facts.csv": (["source_url"], [{"source_url": "https://example.org/dock"}])},
+        {"programmes.csv": (["source_url"], [{"source_url": "https://example.org/dock"}])},
         {},
         name_tokens("DOCK"),
     )
-    assert dock == ["open/roster_facts.csv column source_url contains a published name"]
+    assert dock == ["open/programmes.csv column source_url contains a published name"]
+    encoded = open_name_leaks(
+        {"institutions.csv": (["rules"], [{"rules": "https://example.org/artists/" + quote("김하늘")}])},
+        {},
+        name_tokens("김하늘"),
+    )
+    assert encoded == ["open/institutions.csv column rules contains a published name"]
     programme = open_name_leaks(
         {
             "programmes.csv": (
@@ -873,78 +971,50 @@ def test_name_tokens_keep_hangul_syllables_and_reversed_latin_parts():
     assert programme == []
 
 
-def test_rel_url_withholds_a_personal_source_and_keeps_the_programme_page(tmp_path: Path):
-    """A source that embeds the person's name leaves the open roster.
+def test_request_roster_keeps_the_per_person_source_and_open_has_none(tmp_path: Path):
+    """request/roster_facts.csv keeps a per-person URL that embeds the person's name.
 
-    The open cell keeps the frame page and source_withheld = yes. The original
-    URL is only in the restricted file. A three-letter Latin name is not a
-    token. A programme name field may equal a person's name. The word "date"
-    in the datasheet is not that person's name token.
+    The old REL-URL rule withheld such a URL from the open roster. The roster
+    is no longer deposited, so the request file keeps it, and no open file
+    carries it. A membership without an http(s) source falls back to the
+    programme page.
     """
     _write_ledger(tmp_path)
     artists_path = tmp_path / "data" / "ledger" / "artists.csv"
     artists = _rows(artists_path)
     by_id = {row["ledger_id"]: row for row in artists}
-    by_id["LED-0003"]["name_ko"] = "김"
-    by_id["LED-0003"]["name_en"] = "Ann"
-    by_id["LED-0004"]["name_en"] = "Date"
     by_id["LED-0005"]["name_en"] = "Haneul Kim"
-    by_id["LED-0008"]["name_ko"] = "예시 알파"
-    by_id["LED-0008"]["name_en"] = "Quota Holder"
     write_csv(path=artists_path, fields=ARTISTS_FIELDS, rows=artists)
     membership_path = tmp_path / "data" / "ledger" / "frame_membership.csv"
     membership = _rows(membership_path)
     personal = {
         "LED-0001": "https://example.org/artists/" + quote("예시인물01"),
         "LED-0002": "https://example.org/roster/02-person-example",
-        "LED-0003": "https://example.org/ann",
-        "LED-0004": "https://example.org/people/date",
         "LED-0005": "https://haneulkim.example.org/shared",
-        "LED-0006": "https://haneulkim.example.org/shared",
+        "LED-0007": "local/roster-note.txt",
     }
     for row in membership:
         if row["ledger_id"] in personal and row["frame_code"] == "EXAMPLE-ALPHA-2020":
             row["source_url"] = personal[row["ledger_id"]]
     write_csv(path=membership_path, fields=MEMBERSHIP_FIELDS, rows=membership)
-    result = build_release(load(_config(tmp_path, """
-open_names = false
-pseudonym = "per_release"
-licence = "CC-BY-4.0"
-commercial_use = false
-k = 10
-""")), "relurl", rng=random.Random(1))
-    output = result.output
-    roster = {row["gy_id"]: row for row in _rows(output / "open" / "roster_facts.csv")}
-    assert roster["GY-000001"]["source_withheld"] == "yes"
-    assert roster["GY-000001"]["source_url"] == "https://example.org/alpha"
-    assert roster["GY-000002"]["source_withheld"] == "yes"
-    assert roster["GY-000002"]["source_url"] == "https://example.org/alpha"
-    assert roster["GY-000003"]["source_withheld"] == "no"
-    assert roster["GY-000003"]["source_url"] == "https://example.org/ann"
-    assert roster["GY-000004"]["source_withheld"] == "yes"
-    assert roster["GY-000005"]["source_withheld"] == "yes"
-    assert roster["GY-000006"]["source_withheld"] == "yes"
-    assert roster["GY-000008"]["source_withheld"] == "no"
-    assert all(row["source_withheld"] in {"yes", "no"} for row in roster.values())
-    withheld = _rows(output / "restricted" / "roster_sources_withheld.csv")
-    assert [row["gy_id"] for row in withheld] == ["GY-000001", "GY-000002", "GY-000004", "GY-000005", "GY-000006"]
-    by_gy = {row["gy_id"]: row["source_url"] for row in withheld}
-    assert quote("예시인물01") in by_gy["GY-000001"] or "예시인물01" in by_gy["GY-000001"]
-    assert by_gy["GY-000002"] == "https://example.org/roster/02-person-example"
-    assert by_gy["GY-000005"] == "https://haneulkim.example.org/shared"
-    assert by_gy["GY-000006"] == "https://haneulkim.example.org/shared"
+    output = build_release(load(_config(tmp_path)), "persource", rng=random.Random(1)).output
+    roster = {
+        row["gy_id"]: row
+        for row in _rows(output / "request" / "roster_facts.csv")
+        if row["frame_code"] == "EXAMPLE-ALPHA-2020"
+    }
+    assert roster["GY-000001"]["source_url"] == personal["LED-0001"]
+    assert roster["GY-000002"]["source_url"] == personal["LED-0002"]
+    assert roster["GY-000005"]["source_url"] == personal["LED-0005"]
+    assert roster["GY-000007"]["source_url"] == "https://example.org/alpha"
+    assert "source_withheld" not in roster["GY-000001"]
+    assert not (output / "request" / "roster_sources_withheld.csv").exists()
     open_text = _text(output / "open")
-    assert "예시인물01" not in open_text
+    assert quote("예시인물01") not in open_text and "예시인물01" not in open_text
     assert "haneulkim" not in open_text.lower()
     assert "02-person-example" not in open_text
-    readme = (output / "restricted" / "README.md").read_text(encoding="utf-8")
-    codebook = (output / "open" / "CODEBOOK.md").read_text(encoding="utf-8")
-    assert "roster_sources_withheld.csv" in readme
-    assert "source_withheld" in codebook
-    assert "roster_sources_withheld.csv" in codebook
-    manifest = json.loads((output / "open" / "MANIFEST.json").read_text(encoding="utf-8"))
-    assert manifest["files"]["restricted/roster_sources_withheld.csv"]["rows"] == 5
-    assert "REL-URL" in manifest["rule_ids"]
+    assert "source_withheld" not in open_text
+    assert "roster_sources_withheld" not in open_text
 
 
 def test_open_name_check_rejects_a_name_in_prose(tmp_path: Path):
@@ -1010,7 +1080,7 @@ ipw_method = "Example model of having CV rows on programme and cohort; 3 covaria
         rng=random.Random(1),
     )
     output = result.output
-    people = _rows(output / "restricted" / "people.csv")
+    people = _rows(output / "request" / "people.csv")
     assert list(people[0]) == [
         "pseudonym",
         "entry_year",
@@ -1038,7 +1108,6 @@ ipw_method = "Example model of having CV rows on programme and cohort; 3 covaria
     assert "1.23451" not in open_text
     assert "2.34562" not in open_text
     for name in (
-        "roster_facts.csv",
         "programmes.csv",
         "edition_year.csv",
         "entry_generation.csv",
@@ -1049,18 +1118,18 @@ ipw_method = "Example model of having CV rows on programme and cohort; 3 covaria
     ):
         header = (output / "open" / name).read_text(encoding="utf-8").splitlines()[0]
         assert "cv_weight" not in header
-    activity_header = (output / "restricted" / "activities.csv").read_text(encoding="utf-8").splitlines()[0]
+    activity_header = (output / "request" / "activities.csv").read_text(encoding="utf-8").splitlines()[0]
     assert "cv_weight" not in activity_header
     stats = json.loads((output / "open" / "stats.json").read_text(encoding="utf-8"))
     assert stats["ipw"] == {"people_weighted": 2, "source": ipw_rel}
     assert result.stats["ipw"] == stats["ipw"]
     # The method text is the instance's own ([release] ipw_method), copied verbatim.
     phrase = "Example model of having CV rows on programme and cohort; 3 covariates stay unbalanced."
-    for codebook_path in (output / "open" / "CODEBOOK.md", output / "restricted" / "CODEBOOK.md"):
+    for codebook_path in (output / "open" / "CODEBOOK.md", output / "request" / "CODEBOOK.md"):
         codebook = codebook_path.read_text(encoding="utf-8")
         assert "`cv_weight`" in codebook
         assert phrase in codebook
-    readme = (output / "restricted" / "README.md").read_text(encoding="utf-8")
+    readme = (output / "request" / "README.md").read_text(encoding="utf-8")
     assert "cv_weight" in readme
     assert "person-level CV weight" in (output / "open" / "README.md").read_text(encoding="utf-8")
 

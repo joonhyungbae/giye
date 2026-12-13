@@ -666,7 +666,7 @@ def _add_tool_parsers(sub: argparse._SubParsersAction) -> None:
     crate.add_argument("--leave-out-shared-pages", action="store_true", help=SHARED_PAGES_HELP)
     release = sub.add_parser(
         "release",
-        help="build the dataset release (open deposit and restricted tier)",
+        help="build the dataset release (open Zenodo deposit and request files)",
     )
     release.add_argument("--config", default="giye.toml", help=CONFIG_HELP)
     release.add_argument(

@@ -105,10 +105,12 @@ A file entity's `@id` is a path inside the crate directory: files outside it are
 (`data/<path under the data directory>`, `config/<config file>`), so the crate is
 self-contained and carries no local absolute path.
 
-`giye release` writes `<data>/release/<version>/` as two deposits: `open/` (licence from `[release] licence`, default CC BY 4.0; roster
-facts without names, programmes, aggregates, institutions) and `restricted/` (pseudonymised rows
-and `roster_names.csv`, access on request). `zenodo/` holds the deposit metadata. The pseudonym
-key stays in `<data>/work/release/`. See [docs/RELEASE.md](docs/RELEASE.md).
+`giye release` writes `<data>/release/<version>/` as one Zenodo deposit and a set of request files:
+`open/` (licence from `[release] licence`, default CC BY 4.0; programmes, institutions and
+disclosure-controlled aggregates, no person-level rows) and `request/` (roster facts with `gy_id`
+and source URL, `roster_names.csv`, pseudonymised people and activity rows), which is never
+deposited and is provided by the author on request. `zenodo/open.zenodo.json` holds the deposit
+metadata. The pseudonym key stays in `<data>/work/release/`. See [docs/RELEASE.md](docs/RELEASE.md).
 
 `giye collect` on the demo config writes under `examples/demo/data/`. `giye demo` does not: it
 uses a separate output directory so the fixtures stay clean.

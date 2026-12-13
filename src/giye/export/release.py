@@ -1,33 +1,37 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Build the dataset release for a data paper.
 
-What: writes ``<data>/release/<version>/`` as two deposits. ``open/`` is the
-public record (roster facts without names, admitted programmes,
-disclosure-controlled aggregates, institutions of at least ``k`` people, the
-datasheet, codebook, data-use agreement, citation, licence and manifest).
-``restricted/`` is the access-on-request record (pseudonymised people,
-activity-channel rows, and ``roster_names.csv``). ``zenodo/`` holds deposit
-metadata and is not part of either record. ``open/stats.json`` is the count
-file a paper cites. The pseudonym map is written to
+What: writes ``<data>/release/<version>/``. ``open/`` is the Zenodo deposit
+(admitted programmes, disclosure-controlled aggregates, institutions of at
+least ``k`` people, the datasheet, codebook, data-use agreement, citation,
+licence and manifest). It holds no person-level row. ``request/`` holds the
+person-level files (roster facts with ``gy_id`` and source URL, names,
+pseudonymised people and activity-channel rows). It is never deposited: the
+author provides it on request under the agreement. ``zenodo/open.zenodo.json``
+is the deposit metadata and is not a file of either tier. ``open/stats.json``
+is the count file a paper cites. The pseudonym map is written to
 ``<data>/work/release/<version>_key.csv``, never inside the release directory.
 When ``[release] ipw_path`` is set (a path relative to the data directory),
-``restricted/people.csv`` gains ``cv_weight`` for people with a CV row. The
+``request/people.csv`` gains ``cv_weight`` for people with a CV row. The
 open record does not carry that weight.
 
-Why: the open tier is what can be deposited. Person-level CV rows leave the
-machine only under a data-use agreement. Who is included is the same set the
-site publishes (``published_ids`` and ``giye.export.privacy``). Aggregates
-follow disclosure rules D1–D5 in docs/CAREER.md.
+Why: REL-GEO (author decision, 2026-12-14). Names, ``gy_id`` rows and career
+rows are personal information of living people. They stay with the author and
+are provided directly on request; only non-personal files go to Zenodo. Who is
+included is the same set the site publishes (``published_ids`` and
+``giye.export.privacy``). Aggregates follow disclosure rules D1–D5 in
+docs/CAREER.md.
 
 How to run (the venv interpreter):
   .venv/bin/giye release --config deploy/giye.production.toml --version 2026-10-10
 
-The build raises ``ReleaseError`` (exit 2) when a cell under ``k`` would carry
-a value, a suppressed cell is recoverable from another published aggregate or
-from a published total, a restricted file holds a ledger name, ``gy_id``, URL
-or title, an open file holds a CV row, a person hidden by request appears
-anywhere in the release, or an open file carries a published person's name
-token (REL-URL).
+The build raises ``ReleaseError`` (exit 2) when ``[release] open_names`` is
+true, a cell under ``k`` would carry a value, a suppressed cell is recoverable
+from another published aggregate or from a published total, ``people.csv`` or
+``activities.csv`` holds a ledger name, ``gy_id``, URL or title, an open file
+holds a CV row, a person hidden by request appears anywhere in the release, an
+open file carries a published person's name token, or an open file has a
+person-level column or a ``GY-000000`` style id (REL-GEO).
 """
 
 from __future__ import annotations
@@ -133,7 +137,7 @@ RULE_IDS = (
     "R2",
     "F2",
     "published_ids",
-    "REL-URL",
+    "REL-GEO",
 )
 
 # Aggregate tables must not grow a column that could hold a person identifier.
@@ -142,7 +146,6 @@ AGGREGATE_FORBIDDEN = frozenset(
 )
 
 OPEN_FILES = (
-    "roster_facts.csv",
     "programmes.csv",
     "edition_year.csv",
     "entry_generation.csv",
@@ -151,6 +154,14 @@ OPEN_FILES = (
     "record_depth.csv",
     "institutions.csv",
 )
+
+
+# REL-GEO: columns that make a row person-level. No open/ CSV may have one, with
+# one exception: programmes.csv uses name_ko and name_en for the programme's own
+# name, which is not a person's name.
+PERSON_LEVEL_COLUMNS = frozenset({"gy_id", "pseudonym", "ledger_id", "name_ko", "name_en"})
+_PROGRAMME_NAME_COLUMNS = {"programmes.csv": frozenset({"name_ko", "name_en"})}
+REQUEST_TIER = "provided by the author on request; not deposited"
 
 
 class ReleaseError(GiyeError):
@@ -522,7 +533,7 @@ def _depths(config: Config, population: _Population) -> dict[str, str]:
 
 
 def _alnum_norm(value: str) -> str:
-    """Percent-decode, lower-case, and keep letters and digits. REL-URL."""
+    """Percent-decode, lower-case, and keep letters and digits. The open name scan's normalisation."""
     text = unquote(unicodedata.normalize("NFC", value or ""))
     return "".join(character for character in text.lower() if character.isalnum())
 
@@ -538,7 +549,7 @@ def _latin_letters(token: str) -> int:
 
 
 def name_tokens(raw: str) -> set[str]:
-    """Normalised forms of one name that REL-URL looks for.
+    """Normalised forms of one name that the open name scan looks for.
 
     A Hangul name of two or more syllables, and a Latin name of four or more
     letters after normalisation. The Latin name is also taken with its
@@ -567,12 +578,6 @@ def _person_name_tokens(artist: Mapping[str, str]) -> set[str]:
     for raw in (artist.get("name_ko"), artist.get("name_en"), *split_pipe(artist.get("aliases"))):
         found |= name_tokens(raw or "")
     return found
-
-
-def url_embeds_name(url: str, tokens: set[str]) -> bool:
-    """True when the smashed URL contains one of ``tokens``."""
-    smashed = _alnum_norm(url)
-    return any(token and token in smashed for token in tokens)
 
 
 # A slash or a dot splits a URL. A hyphen or underscore does not: ``kim-haneul`` is one name.
@@ -618,8 +623,8 @@ def _prose_forms(value: str) -> set[str]:
     A single Latin word of four letters is not a span. That token collides
     with ordinary English in the datasheet: one published name normalises to
     ``date``. A longer word, a Hangul word of two or more syllables, and a
-    span of up to six adjacent words are included. REL-URL still treats four
-    Latin letters as a name inside a source URL.
+    span of up to six adjacent words are included. A URL host label or path
+    segment of four Latin letters is still a hit (``_url_components``).
     """
     words = re.findall(r"[0-9A-Za-z\uac00-\ud7a3]+", unicodedata.normalize("NFC", value or ""))
     norms = [token for token in (_alnum_norm(word) for word in words) if token]
@@ -650,12 +655,10 @@ def _strip_author_credit(text: str, pattern: re.Pattern[str]) -> str:
     return "\n".join(kept)
 
 
-# Institution and programme name fields are not person names. Roster name columns
-# exist only when release.open_names is true; they are the names that switch writes.
+# Institution and programme name fields are not person names.
 _OPEN_NAME_SKIP = {
     "programmes.csv": frozenset({"name_ko", "name_en", "operators"}),
     "institutions.csv": frozenset({"name", "aliases"}),
-    "roster_facts.csv": frozenset({"name_ko", "name_en"}),
 }
 
 
@@ -670,11 +673,11 @@ def open_name_leaks(
 ) -> list[str]:
     """Reasons an open file carries a published name token. Empty means clear.
 
-    The token is the REL-URL normalisation. A URL hits when a host label or a
-    path segment equals a token. Prose hits when a word span equals a token.
-    Substring search on the whole file is not used: the programme page that
-    replaces a withheld URL can contain a four-letter name (``apecamp`` contains
-    ``camp``), and the datasheet's word ``date`` is itself a normalised name.
+    The token is ``name_tokens``. A URL hits when a host label or a path
+    segment equals a token. Prose hits when a word span equals a token.
+    Substring search on the whole file is not used: a programme page can
+    contain a four-letter name (``apecamp`` contains ``camp``), and the
+    datasheet's word ``date`` is itself a normalised name.
     The licence and citation author lines are not hits, and neither are
     institution or programme name fields.
     """
@@ -697,54 +700,15 @@ def open_name_leaks(
     return reasons
 
 
-def _frame_http_source(population: _Population, programme: str) -> str:
-    """The frame registry's own page when it is http(s). Otherwise empty.
+def _roster_facts(population: _Population) -> tuple[list[str], list[dict[str, str]]]:
+    """One row per published person and admitted roster edition, for ``request/``.
 
-    This is the replacement REL-URL writes. It does not fall through to a
-    declared-roster URL: that fallback is only for the programme table.
+    ``source_url`` is the membership row's own source. When it is not
+    http(s), the frame registry's page is used instead. The file is not
+    deposited (REL-GEO), so a per-person URL that embeds a name stays.
     """
-    frame = population.frames.get(programme)
-    source = (getattr(frame, "source_url", "") or "").strip() if frame else ""
-    if source.startswith(("http://", "https://")):
-        return source
-    return ""
-
-
-def _roster_facts(
-    population: _Population, *, open_names: bool
-) -> tuple[list[str], list[dict[str, str]], list[dict[str, str]]]:
-    """One row per published person and admitted roster edition.
-
-    REL-URL: the open ``source_url`` does not keep a link that embeds a name.
-    The membership URL is withheld when, after percent-decoding, lower-casing
-    and dropping every non-letter, it contains that person's normalised name.
-    It is also withheld when a host label or path segment equals any published
-    person's token, so a shared page that names someone else does not stay in
-    the open file. The open cell then carries the programme's own http(s) page,
-    or is empty, and ``source_withheld`` is ``yes``. The withheld URL is
-    returned for ``restricted/roster_sources_withheld.csv``.
-    """
-    fields = ["gy_id", "frame_code", "programme", "year", "source_url", "source_withheld", "collected_at"]
-    if open_names:
-        fields = [
-            "gy_id",
-            "name_ko",
-            "name_en",
-            "frame_code",
-            "programme",
-            "year",
-            "source_url",
-            "source_withheld",
-            "collected_at",
-        ]
-    own_tokens: dict[str, set[str]] = {}
-    all_tokens: set[str] = set()
-    for ledger_id in population.published:
-        tokens = _person_name_tokens(population.artists[ledger_id])
-        own_tokens[ledger_id] = tokens
-        all_tokens |= tokens
+    fields = ["gy_id", "frame_code", "programme", "year", "source_url", "collected_at"]
     rows: list[dict[str, str]] = []
-    withheld: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
     for ledger_id in sorted(population.published):
         artist = population.artists[ledger_id]
@@ -758,34 +722,19 @@ def _roster_facts(
             if not source.startswith("http"):
                 frame = population.frames.get(programme)
                 source = getattr(frame, "source_url", "") if frame else ""
-            embeds = bool(source) and (
-                url_embeds_name(source, own_tokens.get(ledger_id, set()))
-                or bool(_url_components(source) & all_tokens)
-            )
-            gy_id = artist.get("gy_id") or ""
-            if embeds:
-                withheld.append({"gy_id": gy_id, "frame_code": frame_code, "source_url": source})
-                source = _frame_http_source(population, programme)
-                source_withheld = "yes"
-            else:
-                source_withheld = "no"
             collected = (mem.get("collected_at") or artist.get("collected_at") or "").strip()
-            row = {
-                "gy_id": gy_id,
-                "frame_code": frame_code,
-                "programme": programme,
-                "year": year,
-                "source_url": source,
-                "source_withheld": source_withheld,
-                "collected_at": collected,
-            }
-            if open_names:
-                row["name_ko"] = artist.get("name_ko") or ""
-                row["name_en"] = artist.get("name_en") or ""
-            rows.append(row)
+            rows.append(
+                {
+                    "gy_id": artist.get("gy_id") or "",
+                    "frame_code": frame_code,
+                    "programme": programme,
+                    "year": year,
+                    "source_url": source,
+                    "collected_at": collected,
+                }
+            )
     rows.sort(key=lambda row: (row["gy_id"], row["frame_code"]))
-    withheld.sort(key=lambda row: (row["gy_id"], row["frame_code"]))
-    return fields, rows, withheld
+    return fields, rows
 
 
 def _declared_http_source(config: Config, code: str) -> str:
@@ -891,7 +840,9 @@ def _staff_row(cell: Cell, k: int) -> dict[str, str] | None:
 
     ``apply_disclosure`` is not used. It would store ``suppress`` on this
     group-by, and a suppressed cell would equal a count ``roster_facts``
-    already shows.
+    already shows. ``roster_facts`` is not in ``open/``, but the site
+    publishes the same rows, so it stays the auxiliary data this check
+    assumes an attacker holds.
     """
     if cell.n_people < k:
         return None
@@ -998,7 +949,7 @@ def _publishable_dropped(row: Mapping[str, str]) -> bool:
     """True when ``publishable`` is ``no``.
 
     A missing or blank value is not treated as ``no``. The open CV tables and
-    ``restricted/activities.csv`` both call this, so they drop the same rows
+    ``request/activities.csv`` both call this, so they drop the same rows
     and keep a missing value the same way.
     """
     return (row.get("publishable") or "").strip().lower() == "no"
@@ -1195,7 +1146,7 @@ def _is_inside(path: Path, parent: Path) -> bool:
     return True
 
 
-def _restricted_people(
+def _request_people(
     population: _Population,
     pseudonym: dict[str, str],
     depths: dict[str, str],
@@ -1239,7 +1190,7 @@ def _restricted_people(
     return rows
 
 
-def _restricted_activities(
+def _request_activities(
     config: Config,
     population: _Population,
     pseudonym: dict[str, str],
@@ -1295,7 +1246,7 @@ def _restricted_activities(
 ROSTER_NAME_FIELDS = ["gy_id", "name_ko", "name_en", "aliases"]
 
 
-def _restricted_roster_names(population: _Population) -> list[dict[str, str]]:
+def _request_roster_names(population: _Population) -> list[dict[str, str]]:
     """Published people only: ``gy_id`` and the names. No pseudonym column.
 
     ``HIDDEN_BY_REQUEST`` is skipped. Those people are already outside
@@ -1365,7 +1316,7 @@ def _nfc(value: str) -> str:
 
 
 def _ledger_secrets(config: Config) -> dict[str, set[str]]:
-    """Names, ids, URLs and titles the restricted tier must not contain.
+    """Names, ids, URLs and titles ``people.csv`` and ``activities.csv`` must not contain.
 
     Names are exact tokens, the same way a public tree is scanned against the
     ledger. A one-character name is not a token. Titles that are only a
@@ -1409,7 +1360,7 @@ def _ledger_secrets(config: Config) -> dict[str, set[str]]:
     }
 
 
-# Values a restricted column is allowed to hold even when a ledger title happens to use the same letters.
+# Values a pseudonymised request column is allowed to hold even when a ledger title happens to use the same letters.
 _KIND_SET = frozenset(KINDS) | {"unresolved"}
 
 
@@ -1457,7 +1408,7 @@ def restricted_leaks(
     venue_ids: set[str],
     regions: set[str],
 ) -> list[str]:
-    """Reasons a restricted table echoes the ledger. Empty means the tables are clear.
+    """Reasons a pseudonymised request table (people, activities) echoes the ledger. Empty means the tables are clear.
 
     A cell that is only its column's code (a year, a kind, a frame code, a
     venue id) is not reported: those strings are produced by the builder.
@@ -1517,7 +1468,7 @@ def _open_cv_leaks(
     reasons = []
     for filename, (columns, rows) in tables.items():
         forbidden = {"title", "title_norm", "origin", "activity_id", "source_id"} & set(columns)
-        if forbidden and filename not in {"roster_facts.csv", "programmes.csv"}:
+        if forbidden and filename != "programmes.csv":
             reasons.append(f"open/{filename} has CV-row columns {sorted(forbidden)}")
         for row in rows:
             for column in columns:
@@ -1576,6 +1527,34 @@ def _hidden_leaks(text: str, privacy: object) -> list[str]:
         if name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text):
             reasons.append("a hidden name is in the release")
             break
+    return reasons
+
+
+def open_person_level_leaks(
+    tables: Mapping[str, Sequence[str]],
+    texts: Mapping[str, str],
+    *,
+    id_prefix: str = "GY",
+) -> list[str]:
+    """REL-GEO. Reasons an open file is person-level. Empty means clear.
+
+    ``tables`` maps an open CSV name to its header. A column in
+    ``PERSON_LEVEL_COLUMNS`` is a hit, except the programme's own name
+    columns on ``programmes.csv``. ``texts`` maps an open file name to its
+    full text (CSV files included). A ``GY-000000`` style id, with ``GY`` or
+    the archive's own prefix, is a hit anywhere in it.
+    """
+    reasons = []
+    for filename, columns in tables.items():
+        allowed = _PROGRAMME_NAME_COLUMNS.get(filename, frozenset())
+        bad = sorted((set(columns) & PERSON_LEVEL_COLUMNS) - allowed)
+        if bad:
+            reasons.append(f"open/{filename} has person-level columns {bad}")
+    prefixes = "|".join(sorted({re.escape("GY"), re.escape(id_prefix or "GY")}))
+    person_id = re.compile(rf"(?<![A-Za-z0-9])(?:{prefixes})-\d{{6}}(?!\d)")
+    for filename, text in texts.items():
+        if person_id.search(text):
+            reasons.append(f"open/{filename} contains a person id")
     return reasons
 
 
@@ -1947,18 +1926,25 @@ def _site_host(site_url: str) -> str:
     return site.split("://", 1)[1] if "://" in site else site
 
 
+def _code_phrase(settings: ReleaseSettings) -> str:
+    """How the request files' person code behaves across releases, from ``[release] pseudonym``."""
+    if settings.pseudonym == "stable_hmac":
+        return "a code that stays the same across releases"
+    return "a code that changes with each release"
+
+
 def _datasheet(stats: dict, settings: ReleaseSettings, version: str, ledger_version: str) -> str:
     people = stats["people"]
     licence = settings.licence
     commercial = settings.commercial_use
-    names = "included" if settings.open_names else "omitted"
     site = settings.site_url
     host = _site_host(site)
     request = f"{site}/request" if site else ""
+    code = _code_phrase(settings)
     commercial_sentence = (
-        "Commercial use of the restricted record is granted by the configured agreement."
+        "Commercial use of the request files is granted by the configured agreement."
         if commercial
-        else "Commercial use of the restricted record is not granted."
+        else "Commercial use of the request files is not granted."
     )
     weight_cell = ""
     weight_composition = ""
@@ -1973,15 +1959,20 @@ def _datasheet(stats: dict, settings: ReleaseSettings, version: str, ledger_vers
 ## What this is
 
 This deposit is a census of participation in Korean media art programmes.
-It records who appeared on an admitted programme roster, when, and — in
-aggregate — what kinds of activity were published about them. It is for
+It describes the admitted programmes, the institutions where at least
+{settings.k} people were active, and — in aggregate — when people entered
+the field and what kinds of activity were published about them. It is for
 description and reuse. It does not rank people, recommend anyone, or decide
 who should be invited.
 
-There are two records. This folder is the open record, licensed {_open_licence(settings).short}
-(`{licence}`). A second record holds person-level rows and is issued only
-after a request is reviewed. The agreement for that record is `DUA.md` in
-this folder.
+This folder is the open record, licensed {_open_licence(settings).short} (`{licence}`). It holds
+programme and institution tables and disclosure-controlled aggregate tables.
+It has no person-level rows.
+
+The roster facts (who was on which programme roster, with the source), the
+names, and the career rows under {code} are not deposited.
+Researchers ask for them at {request}. The author reviews each request and
+provides the files under the agreement in `DUA.md`.
 
 People in this build: {people}. Editions: {stats["editions"]}. Roster frames: {stats["programmes"]}.
 CV people: {stats["cv_people"]}. CV rows: {stats["cv_rows"]}.
@@ -1990,20 +1981,16 @@ Counts a paper cites are in `stats.json`.{_external_note(stats)}
 
 ## Who is included
 
-A person is included when the public site would publish them: in scope, on an
+A person is counted when the public site would publish them: in scope, on an
 admitted roster (`included` or `adjacent`), with an http(s) source and a
 collection date, and with status empty, PUBLISHED or STAGED. People hidden
-by request are in neither record. There is no cap on how many activities one
+by request are in no file. There is no cap on how many activities one
 person has. The roster is the population. A CV adds detail. It does not
 admit anyone.
 
-The open roster (`roster_facts.csv`) keeps `gy_id`, the programme, the year,
-the source URL and the collection date. Names are {names}. A source URL that
-embeds a person's name is not kept: `source_withheld` is `yes`, the cell
-carries the programme's own page (or is empty), and the per-person URL is
-`roster_sources_withheld.csv` in the restricted record. The link from
-`gy_id` to a name is `roster_names.csv` in the restricted record, and on
-{host}, where a hidden person becomes a nameless tombstone.
+The roster itself is published on {host}, person by person, where a person
+hidden by request becomes a nameless tombstone. The request files carry the
+same roster as rows, with the per-person source URL and collection date.
 
 ## How it was collected
 
@@ -2015,9 +2002,8 @@ without a source URL and a collection date is not published.
 
 ## Files
 
-| File | Record | What a row is |
+| File | Where | What a row is |
 |---|---|---|
-| `roster_facts.csv` | open | One published person in one admitted roster edition. No name when names are omitted. `source_withheld` marks a per-person URL moved to the restricted record. |
 | `programmes.csv` | open | One admitted programme: names, years, the F2 sentence, eligibility, source, operator credit. |
 | `edition_year.csv` | open | First-timers by programme and year. Edition size is not a column value. |
 | `entry_generation.csv` | open | Field-entry generation by programme. |
@@ -2026,15 +2012,15 @@ without a source URL and a collection date is not published.
 | `record_depth.csv` | open | How full each published person's record is. |
 | `institutions.csv` | open | Venues with at least {settings.k} people. The count is rounded to 5. |
 | `stats.json` | open | Headline counts for a paper. |
-| `people.csv` | restricted | One pseudonym per published person. No name and no `gy_id`.{weight_cell} |
-| `activities.csv` | restricted | Activity-channel rows. No title and no source URL. |
-| `roster_names.csv` | restricted | `gy_id`, Korean name, English name, aliases. The exception to "no names". |
-| `roster_sources_withheld.csv` | restricted | The per-person source URL removed from the open roster because it embeds a name. |
+| `roster_facts.csv` | request | One published person in one admitted roster edition: `gy_id`, programme, year, source URL, collection date. |
+| `roster_names.csv` | request | `gy_id`, Korean name, English name, aliases. |
+| `people.csv` | request | One person under {code}. No name and no `gy_id`.{weight_cell} |
+| `activities.csv` | request | Activity-channel rows under the same code. No title and no source URL. |
 
 CSV files are UTF-8, with a header and no index column. Column names are
-snake_case. Dates are `YYYY-MM-DD`. `CODEBOOK.md` defines every column.
-`MANIFEST.json` gives the sha256 of every file in both records, the row
-counts, the rule ids, `k`, and the ledger git hash.
+snake_case. Dates are `YYYY-MM-DD`. `CODEBOOK.md` defines every column of
+both sets. `MANIFEST.json` gives the sha256 and row count of every file in
+`open/` and `request/`, the rule ids, `k`, and the ledger git hash.
 
 Cells under {settings.k} people in the CV and record-depth tables are the
 token `suppressed`, never 0. Published counts are rounded to the nearest 5.
@@ -2042,7 +2028,7 @@ A group that is at least 90% one value is `>=90` instead of an exact share.
 First-timers and entry generation do not use that token: a cell under
 {settings.k} is left out, and a larger cell is a rounded integer.
 `publishable` of `no` is dropped from the open CV tables and from
-`restricted/activities.csv`. A missing `publishable` is kept in both. It is
+`request/activities.csv`. A missing `publishable` is kept in both. It is
 not treated as `no`.
 
 ## How to cite
@@ -2056,21 +2042,21 @@ software that built them is AGPL-3.0-only and does not license the data.
 DOI when the record has one. To cite the pipeline, use the software
 repository at {settings.repository_url}.
 
-## How to request the restricted record
+## How to request the person-level files
 
-Read `DUA.md` before you ask. Access is granted by the author after each
-request is reviewed. There is no automatic approval and no embargo. Use is
-for research. {commercial_sentence}
+Read `DUA.md` before you ask. The author reviews each request and sends the
+files to the recipient directly. There is no automatic approval and no
+embargo. Use is for research. {commercial_sentence}
 
-Send the request to {request}. Say who you are, the research
-question, and that you have read the agreement.
+Send the request to {request}. Say who you are, your institution and
+country, the research question, and that you have read the agreement.
 
 ## How to ask for a correction or a withdrawal
 
 Corrections and withdrawals go to {request}. A person who is
 hidden by request is removed from the next release. The `gy_id` is not
 reused. An earlier Zenodo version cannot be edited in place, which is why
-names are not in this open record.
+no person-level file is deposited.
 
 ## Further detail
 
@@ -2085,28 +2071,30 @@ about the Korean media art field. It was not collected to train a model.
 
 ### Composition
 
-`people.csv` and `activities.csv` carry no names and no published ids.
-`roster_names.csv` is the exception: it pairs `gy_id` with names for people
-who are still published. Background and hidden activity channels are not in
-the restricted activity file. The open record does not contain CV rows.{weight_composition}
+The open record has programme, institution and aggregate tables only. It
+does not contain roster rows, names, `gy_id` values or CV rows. In the
+request files, `people.csv` and `activities.csv` carry no names and no
+`gy_id`. `roster_facts.csv` and `roster_names.csv` carry `gy_id`. Background
+and hidden activity channels are not in the request activity file.{weight_composition}
 
 ### Preprocessing
 
 Derived values come from `giye normalize` and are read from `data/processed/`.
 This build does not edit the ledger. Entry year uses the earliest non-staff
-roster year (R1–R2), in five-year bins anchored at 2000. Staff stay on the
-roster-fact row and stay out of the entry tables.
+roster year (R1–R2), in five-year bins anchored at 2000. Staff are counted on
+their roster rows and stay out of the entry tables.
 
 A quantile is not published. If a suppressed cell in the CV or record-depth
 tables could be recovered by subtraction, further cells are suppressed until
-it cannot. If it still can, the build stops. A suppressed cell that equals a
-staff-adjusted group-by of `roster_facts` also stops the build.
+it cannot. If it still can, the build stops. The roster is public on
+{host}, so a suppressed cell that equals a staff-adjusted group-by of the
+roster facts also stops the build.
 
 ### Distribution
 
-The open record is {_open_licence(settings).short}. The restricted record is not redistributed. It
-goes to one recipient under `DUA.md`. The pseudonym key is not in either
-record.
+The open record is {_open_licence(settings).short}. The request files are not deposited and
+not redistributed. The author provides them to one recipient under
+`DUA.md`. The pseudonym key is in neither set.
 
 Ledger version recorded on this build: `{ledger_version or "not recorded"}`.
 
@@ -2120,15 +2108,6 @@ releases are not silently rewritten.
 
 def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
     rows = [
-        ("open/roster_facts.csv", "gy_id", "string", "published id", "Kept on the open roster, which omits names. Absent from people.csv and activities.csv. Present on roster_names.csv."),
-        ("open/roster_facts.csv", "name_ko", "string", "open_names", "Omitted entirely, header included, when release.open_names is false."),
-        ("open/roster_facts.csv", "name_en", "string", "open_names", "Same switch as name_ko."),
-        ("open/roster_facts.csv", "frame_code", "string", "roster edition", "Membership code, usually PROGRAMME-YYYY."),
-        ("open/roster_facts.csv", "programme", "string", "F1–F5", "Registry code of an admitted frame (included or adjacent)."),
-        ("open/roster_facts.csv", "year", "string", "R1", "Edition year from the membership code. Empty when the code has none."),
-        ("open/roster_facts.csv", "source_url", "string", "REL-URL", "The membership row's http(s) source, else the frame page. When that URL embeds a published name, the frame's http(s) page, or empty."),
-        ("open/roster_facts.csv", "source_withheld", "string", "REL-URL", "yes when the per-person URL was withheld, else no. The withheld URL is restricted/roster_sources_withheld.csv."),
-        ("open/roster_facts.csv", "collected_at", "string", "published_ids", "The membership row's collection date, else the person's."),
         ("open/programmes.csv", "code", "string", "frame code", "Admitted frames only. Excluded, planned and no_public_roster are absent."),
         ("open/programmes.csv", "name_ko", "string", "frames.yml", "Programme name as recorded."),
         ("open/programmes.csv", "name_en", "string", "frames.yml", "Programme name as recorded."),
@@ -2148,7 +2127,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/entry_generation.csv", "n_people", "string", "D4, D5", "Distinct people, rounded to 5. A cell under k is omitted."),
         ("open/entry_generation.csv", "share", "string", "D3, D4", "Integer percent of that programme's entrants, including omitted cells, or >=90. Never suppressed."),
         ("open/entry_generation.csv", "suppressed", "string", "D5", "no. Same staff-adjusted rule as edition_year.csv."),
-        ("open/activity_kind_year.csv", "activity_kind", "string", "K1", "Kind of a CV-origin activity row, or unresolved. publishable no is dropped. A missing publishable is kept, as in restricted/activities.csv."),
+        ("open/activity_kind_year.csv", "activity_kind", "string", "K1", "Kind of a CV-origin activity row, or unresolved. publishable no is dropped. A missing publishable is kept, as in request/activities.csv."),
         ("open/activity_kind_year.csv", "year", "string", "K1", "Year of the CV row, or undated."),
         ("open/activity_kind_year.csv", "n_people", "string", "D1, D4", "Distinct people with such a row. The cell is suppressed when this is under k, even if n_rows is large."),
         ("open/activity_kind_year.csv", "n_rows", "string", "D4", "CV rows. Additive across kinds and years. Rounded, or suppressed with the cell."),
@@ -2173,26 +2152,29 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/institutions.csv", "kr_region", "string", "G1–G6", "Korean region, when the entity has one."),
         ("open/institutions.csv", "n_artists", "string", "D4", "Distinct people, rounded to 5. The threshold uses the unrounded count."),
         ("open/institutions.csv", "rules", "string", "V1–V12, G7–G13", "Rule ids that built the entity, as venues.csv records them."),
-        ("restricted/roster_names.csv", "gy_id", "string", "published id", "The open roster's id. One row per published person. Hidden people are absent."),
-        ("restricted/roster_names.csv", "name_ko", "string", "artists.csv", "Korean name as recorded. Not in the open record when open_names is false."),
-        ("restricted/roster_names.csv", "name_en", "string", "artists.csv", "English name as recorded."),
-        ("restricted/roster_names.csv", "aliases", "string", "artists.csv", "Pipe-separated aliases. No pseudonym column."),
-        ("restricted/roster_sources_withheld.csv", "gy_id", "string", "published id", "The open roster's id for a row whose per-person source URL was withheld."),
-        ("restricted/roster_sources_withheld.csv", "frame_code", "string", "roster edition", "The membership code the withheld URL belonged to."),
-        ("restricted/roster_sources_withheld.csv", "source_url", "string", "REL-URL", "The per-person http(s) source removed from the open roster because it embeds a published name."),
-        ("restricted/people.csv", "pseudonym", "string", "release.pseudonym", "ps plus 32 hex characters. Random per release, or HMAC-SHA256 of the ledger id when stable_hmac."),
-        ("restricted/people.csv", "entry_year", "string", "R1", "Earliest non-staff roster year. Empty when none is dated. No name, no gy_id."),
-        ("restricted/people.csv", "entry_generation", "string", "R2", "GEN-<year> or GEN-UNDATED."),
-        ("restricted/people.csv", "record_depth", "string", "P6", "1–4."),
-        ("restricted/people.csv", "programmes", "string", "F1–F5", "Admitted programme codes, sorted, joined by `|`."),
-        ("restricted/people.csv", "team", "string", "T1", "1 when the roster row is a team or group, else 0."),
+        ("request/roster_facts.csv", "gy_id", "string", "published id", "The person's permanent id, as on the site. Absent from people.csv and activities.csv."),
+        ("request/roster_facts.csv", "frame_code", "string", "roster edition", "Membership code, usually PROGRAMME-YYYY."),
+        ("request/roster_facts.csv", "programme", "string", "F1–F5", "Registry code of an admitted frame (included or adjacent)."),
+        ("request/roster_facts.csv", "year", "string", "R1", "Edition year from the membership code. Empty when the code has none."),
+        ("request/roster_facts.csv", "source_url", "string", "published_ids", "The membership row's http(s) source, else the frame page."),
+        ("request/roster_facts.csv", "collected_at", "string", "published_ids", "The membership row's collection date, else the person's."),
+        ("request/roster_names.csv", "gy_id", "string", "published id", "The id on roster_facts.csv. One row per published person. Hidden people are absent."),
+        ("request/roster_names.csv", "name_ko", "string", "artists.csv", "Korean name as recorded. Names are never in the open record."),
+        ("request/roster_names.csv", "name_en", "string", "artists.csv", "English name as recorded."),
+        ("request/roster_names.csv", "aliases", "string", "artists.csv", "Pipe-separated aliases. No pseudonym column."),
+        ("request/people.csv", "pseudonym", "string", "release.pseudonym", "ps plus 32 hex characters. Random per release, or HMAC-SHA256 of the ledger id when stable_hmac."),
+        ("request/people.csv", "entry_year", "string", "R1", "Earliest non-staff roster year. Empty when none is dated. No name, no gy_id."),
+        ("request/people.csv", "entry_generation", "string", "R2", "GEN-<year> or GEN-UNDATED."),
+        ("request/people.csv", "record_depth", "string", "P6", "1–4."),
+        ("request/people.csv", "programmes", "string", "F1–F5", "Admitted programme codes, sorted, joined by `|`."),
+        ("request/people.csv", "team", "string", "T1", "1 when the roster row is a team or group, else 0."),
     ]
     if ipw:
         # The method note in _codebook_text is the long description. This cell
         # only says who receives the number.
         rows.append(
             (
-                "restricted/people.csv",
+                "request/people.csv",
                 "cv_weight",
                 "string",
                 "IPW",
@@ -2204,17 +2186,17 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         )
     rows.extend(
         [
-        ("restricted/activities.csv", "pseudonym", "string", "release.pseudonym", "Same token as people.csv."),
-        ("restricted/activities.csv", "year", "string", "K1", "Four-digit year, or empty."),
-        ("restricted/activities.csv", "activity_kind", "string", "K1", "Kind. The file has only channel activity, so education, employment and the other off-list kinds appear only when K1 left them on that channel."),
-        ("restricted/activities.csv", "activity_channel", "string", "K1", "Always activity. Background, hidden, and publishable no are not written. A missing publishable is kept."),
-        ("restricted/activities.csv", "venue_id", "string", "P3, D1", "Empty unless the venue is in institutions.csv."),
-        ("restricted/activities.csv", "venue_country", "string", "V1", "Country code, or empty."),
-        ("restricted/activities.csv", "venue_region", "string", "G1–G6", "Region, or empty."),
-        ("restricted/activities.csv", "venue_kind", "string", "P3", "Kind of the venue entity, or empty."),
-        ("restricted/activities.csv", "funder_id", "string", "P3, D1", "Empty unless that funder entity is in institutions.csv."),
-        ("restricted/activities.csv", "event_link", "string", "P4", "Frame or edition code, or empty. Not a URL."),
-        ("restricted/activities.csv", "origin_type", "string", "K1", "cv or roster. The source id inside a cv: origin is not copied."),
+        ("request/activities.csv", "pseudonym", "string", "release.pseudonym", "Same token as people.csv."),
+        ("request/activities.csv", "year", "string", "K1", "Four-digit year, or empty."),
+        ("request/activities.csv", "activity_kind", "string", "K1", "Kind. The file has only channel activity, so education, employment and the other off-list kinds appear only when K1 left them on that channel."),
+        ("request/activities.csv", "activity_channel", "string", "K1", "Always activity. Background, hidden, and publishable no are not written. A missing publishable is kept."),
+        ("request/activities.csv", "venue_id", "string", "P3, D1", "Empty unless the venue is in institutions.csv."),
+        ("request/activities.csv", "venue_country", "string", "V1", "Country code, or empty."),
+        ("request/activities.csv", "venue_region", "string", "G1–G6", "Region, or empty."),
+        ("request/activities.csv", "venue_kind", "string", "P3", "Kind of the venue entity, or empty."),
+        ("request/activities.csv", "funder_id", "string", "P3, D1", "Empty unless that funder entity is in institutions.csv."),
+        ("request/activities.csv", "event_link", "string", "P4", "Frame or edition code, or empty. Not a URL."),
+        ("request/activities.csv", "origin_type", "string", "K1", "cv or roster. The source id inside a cv: origin is not copied."),
         ]
     )
     return rows
@@ -2229,11 +2211,11 @@ def _ipw_codebook_note(method: str) -> list[str]:
     """
     return [
         "",
-        "`cv_weight` on `restricted/people.csv` is the stabilized inverse-probability",
+        "`cv_weight` on `request/people.csv` is the stabilized inverse-probability",
         "weight for a person who has a CV activity row (`origin` starting with `cv:`,",
         "channel `activity`, `publishable` not `no`), and empty otherwise. The weight",
         "file is joined on the private ledger id and written on the pseudonym. The",
-        "ledger id is not in either record. The open record has no person-level weight.",
+        "ledger id is not in any release file. The open record has no person-level weight.",
         "`stats.json` key `ipw` holds `people_weighted` (how many people received a",
         "weight) and `source` (the weight-file path, relative to the data directory).",
         "",
@@ -2252,7 +2234,7 @@ def _codebook_text(rows: Sequence[tuple[str, str, str, str, str]], preamble: str
         "Rule ids point at docs/RULES.md and, for D1–D5 and R1–R2, docs/CAREER.md.",
         "",
         "Open CV tables (`activity_kind_year.csv`, `venue_country_period.csv`) and",
-        "`restricted/activities.csv` use one `publishable` rule. A row whose",
+        "`request/activities.csv` use one `publishable` rule. A row whose",
         "`publishable` is `no` is dropped from all three. A missing or blank",
         "`publishable` is not treated as `no` and is kept in all three.",
     ]
@@ -2278,18 +2260,19 @@ def _codebook_text(rows: Sequence[tuple[str, str, str, str, str]], preamble: str
 def _codebook(ipw: bool, ipw_method: str = "") -> str:
     return _codebook_text(
         _codebook_rows(ipw),
-        "Every column written by `giye release`.",
+        "Every column written by `giye release`. Files under `open/` are the deposit. "
+        "Files under `request/` are not deposited; the author provides them on request.",
         ipw=ipw,
         ipw_method=ipw_method,
     )
 
 
-def _restricted_codebook(ipw: bool, ipw_method: str = "") -> str:
-    rows = [row for row in _codebook_rows(ipw) if row[0].startswith("restricted/")]
+def _request_codebook(ipw: bool, ipw_method: str = "") -> str:
+    rows = [row for row in _codebook_rows(ipw) if row[0].startswith("request/")]
     return _codebook_text(
         rows,
         "Column definitions for the open record are in that record's `CODEBOOK.md`. "
-        "This file repeats the columns of the restricted files.",
+        "This file repeats the columns of the request files.",
         ipw=ipw,
         ipw_method=ipw_method,
     )
@@ -2298,6 +2281,7 @@ def _restricted_codebook(ipw: bool, ipw_method: str = "") -> str:
 def _dua(settings: ReleaseSettings) -> str:
     commercial = settings.commercial_use
     host = _site_host(settings.site_url)
+    provider = f"{settings.creator_given} {settings.creator_family}".strip()
     commercial_clause = (
         "Commercial use is allowed under this agreement."
         if commercial
@@ -2305,29 +2289,33 @@ def _dua(settings: ReleaseSettings) -> str:
     )
     return f"""# Data-use agreement
 
-This agreement covers the restricted record (`restricted/`). It is the text
-a requester reads before asking. It becomes binding when the author accepts
-the request and the recipient receives the files.
+This agreement covers the request files (`request/`): `roster_facts.csv`,
+`roster_names.csv`, `people.csv` and `activities.csv`. They are not
+deposited. It is the text a requester reads before asking. It becomes binding
+when the author accepts the request and the recipient receives the files.
 
-The open record is a separate deposit. It is licensed {_open_licence(settings).short}.
+The open record is the Zenodo deposit. It is licensed {_open_licence(settings).short}.
 
-By receiving the restricted files you agree:
+By receiving the request files you agree:
 
 1. Research use. You will use the files for the research you named in the request, and for work that reports that research.
-2. No re-identification. You will not try to find out who a pseudonym is, and you will not try to link a row back to a person.
+2. No re-identification. You will not try to find out who a pseudonym in `people.csv` or `activities.csv` is, and you will not try to link those rows back to a person or to a `gy_id`.
 3. No linkage to identify people. You will not join these files to another dataset in order to identify a person. Joining to the open institution list on `venue_id` or `funder_id`, and to the open programme list on a programme code, is the use those columns were built for and is not identification of a person.
 4. No redistribution. You will not publish the files, share them, or deposit them. You may publish aggregates that themselves satisfy the disclosure rules in the codebook (k = {settings.k}, no cell under k, counts rounded to 5).
 5. Citation. You will cite the dataset as the manifest and the data paper name it.
 6. Deletion on request. If Giye asks you to delete the files, or a person asks through {host}/request and Giye passes that on, you will delete your copies, including backups you control.
 7. Contact. Requests and questions go to {host}/request.
+8. Security. You will store the files on an access-controlled device or an institutional server. You will not share them through a public cloud sharing link.
+9. Term. You will delete the files when the research ends or three years after you receive them, whichever comes first, and you will confirm the deletion to the provider in writing.
+10. Parties. The provider is {provider}, the person named in `CITATION.cff`. The recipient signs with their name, institution and country.
 
 {commercial_clause}
 
-The files contain career profiles of living people, assembled from many published facts.
-That is why they are not in the open deposit. No participants were recruited and
+The request files contain names and career profiles of living people, assembled from many
+published facts. That is why they are not deposited. No participants were recruited and
 nobody was contacted. The information was published by programmes and by the people themselves.
 
-The author reviews every access request. There is no automatic approval and no embargo.
+The author reviews every request. There is no automatic approval and no embargo.
 """
 
 
@@ -2404,41 +2392,45 @@ keywords:
 """
 
 
-def _restricted_readme(version: str, settings: ReleaseSettings) -> str:
+def _request_readme(version: str, settings: ReleaseSettings) -> str:
     request = f"{settings.site_url}/request" if settings.site_url else ""
+    code = _code_phrase(settings)
     weight_line = ""
     if settings.ipw_path:
         weight_line = (
             " `cv_weight` is the inverse-probability weight for a person with a CV row, and is empty otherwise."
         )
-    return f"""# Giye restricted record {version}
+    commercial = (
+        "Commercial use is allowed under the agreement."
+        if settings.commercial_use
+        else "Commercial use is not allowed."
+    )
+    return f"""# Giye request files {version}
 
-This record holds person-level rows from the Giye census.
+These files hold the person-level rows of the Giye census. They are not
+deposited on Zenodo or anywhere else. The author provides them directly to a
+recipient whose request was reviewed and accepted.
 
-- `people.csv` — one pseudonym per published person, with entry year, entry generation, record depth, programme codes and a team flag. No names and no `gy_id`.{weight_line}
-- `activities.csv` — activity-channel rows: year, kind, institution ids when the institution is in the open list, and whether the row came from a CV or a roster. No titles and no source URLs.
-- `roster_names.csv` — `gy_id`, `name_ko`, `name_en` and aliases for published people. This is the file that pairs the public id with a name. People hidden by request are not listed.
-- `roster_sources_withheld.csv` — `gy_id`, `frame_code` and the per-person `source_url` removed from the open roster because the URL embeds a published name. The open row keeps the programme page instead, with `source_withheld` = yes.
+- `roster_facts.csv` — one row per published person and admitted roster edition: `gy_id`, `frame_code`, `programme`, `year`, the per-person `source_url` (the programme page when the person's row has no http(s) source) and `collected_at`.
+- `roster_names.csv` — `gy_id`, `name_ko`, `name_en` and aliases for published people. People hidden by request are not listed.
+- `people.csv` — one row per published person under {code}, with entry year, entry generation, record depth, programme codes and a team flag. No names and no `gy_id`.{weight_line}
+- `activities.csv` — activity-channel rows under the same code: year, kind, institution ids when the institution is in the open list, and whether the row came from a CV or a roster. No titles and no source URLs.
 
 A row whose `publishable` is `no` is omitted from `activities.csv`. A missing `publishable` is kept. The open CV tables use that same rule.
 
-Access is granted by the author after reviewing each request. There is no automatic approval and no embargo. Use is for research. Commercial use is not allowed. The data-use agreement in the open record (`DUA.md`) governs this record. Read it before you ask. Requests go to {request}.
+The data-use agreement in the open record (`DUA.md`) governs these files. Use is for research. {commercial} Requests go to {request}.
 
-`CODEBOOK.md` in this folder repeats the restricted columns. The open record's codebook covers both records. `MANIFEST.json` is the same file as in the open record.
+`CODEBOOK.md` in this folder repeats the request columns. The open record's codebook covers both sets. `MANIFEST.json` is the same file as in the open record.
 """
 
 
-_OPEN_DOI = "10.5281/zenodo.TODO-open"
-_RESTRICTED_DOI = "10.5281/zenodo.TODO-restricted"
-
-
-def _zenodo_records(version: str, settings: ReleaseSettings) -> tuple[dict, dict]:
-    """Deposit metadata for the two Zenodo records. DOIs stay placeholders.
+def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
+    """Deposit metadata for the one Zenodo record (``open/``). The DOI is Zenodo's to assign.
 
     An empty ``creator_orcid`` is written as ``TODO``, the same placeholder the
-    deposit used before an identifier is configured. The descriptions are
-    written for the repository. A data paper has to paraphrase them; copying
-    either text into the paper is not allowed.
+    deposit used before an identifier is configured. The description is
+    written for the repository. A data paper has to paraphrase it; copying
+    the text into the paper is not allowed.
     """
     creators = [
         {
@@ -2454,66 +2446,34 @@ def _zenodo_records(version: str, settings: ReleaseSettings) -> tuple[dict, dict
         "resource_type": "software",
     }
     site = {"identifier": settings.site_url, "relation": "isDocumentedBy", "scheme": "url"}
-    notes = (
-        "Dataset languages: eng/kor (English column names and documentation; Korean names in the "
-        "restricted record and in programme titles). Replace creators[0].orcid and the placeholder "
-        "DOIs before upload. Do not copy this description into a Journal of Open Humanities Data "
-        "paper; paraphrase it."
-    )
-    open_record = {
+    request = f"{settings.site_url}/request" if settings.site_url else "the site's request page"
+    record = {
         "upload_type": "dataset",
         "publication_date": version if re.fullmatch(r"\d{4}-\d{2}-\d{2}", version) else "",
         "title": "Giye open census tables of Korean media art programmes",
         "creators": creators,
         "description": (
-            "Participation tables for programmes in the Korean media-art field. "
-            "The roster file lists a public person id, a programme, a year, a source URL and a "
-            "collection date, and it does not list personal names. Summary tables cover first "
-            "entry, activity kind, country of activity and how complete each record is, after "
-            "small cells are removed or rounded. Institutions above the same size threshold are "
-            "included. Person-level rows and the name list are a separate record."
+            "Programme, institution and summary tables for programmes in the Korean media-art "
+            "field. Summary tables cover first entry, activity kind, country of activity and how "
+            "complete each record is, after small cells are removed or rounded. Institutions "
+            "above the same size threshold are included. Person-level files (roster rows, names "
+            f"and career rows) are not deposited; researchers request them at {request}."
         ),
-        "keywords": ["Korean media art", "census", "cultural programmes", "roster", "provenance"],
+        "keywords": ["Korean media art", "census", "cultural programmes", "provenance"],
         "license": _open_licence(settings).zenodo,
         "access_right": "open",
         "language": "eng",
         "version": version,
-        "related_identifiers": [
-            software,
-            site,
-            {"identifier": _RESTRICTED_DOI, "relation": "references", "scheme": "doi"},
-        ],
-        "notes": notes,
-    }
-    if not open_record["publication_date"]:
-        del open_record["publication_date"]
-    restricted = {
-        "upload_type": "dataset",
-        "title": "Giye restricted person-level rows for the Korean media art census",
-        "creators": creators,
-        "description": (
-            "Person-level companion tables for the Giye census. One file is a pseudonym per "
-            "published person. One file is activity-channel rows without titles or source URLs. "
-            "One file links the public person id to names. The author reads every access request "
-            "before granting it. Research use only. Commercial use is excluded. The signed "
-            "data-use agreement in the open record applies."
+        "related_identifiers": [software, site],
+        "notes": (
+            "Dataset languages: eng/kor (English column names and documentation; Korean programme "
+            "and institution names). Replace creators[0].orcid before upload. Do not copy this "
+            "description into a Journal of Open Humanities Data paper; paraphrase it."
         ),
-        "keywords": ["Korean media art", "career records", "pseudonymised data", "restricted access"],
-        "access_right": "restricted",
-        "access_conditions": (
-            "The author reviews every request. Access is for research use only. "
-            "Commercial use is not allowed. A signed data-use agreement is required."
-        ),
-        "language": "eng",
-        "version": version,
-        "related_identifiers": [
-            software,
-            site,
-            {"identifier": _OPEN_DOI, "relation": "references", "scheme": "doi"},
-        ],
-        "notes": notes,
     }
-    return open_record, restricted
+    if not record["publication_date"]:
+        del record["publication_date"]
+    return record
 
 
 @dataclass
@@ -2537,12 +2497,18 @@ def build_release(
     ``rng`` is for tests. Without it, ``per_release`` draws from ``secrets`` and
     two builds do not reuse pseudonyms. Aggregates do not use the pseudonym, so
     they stay the same. The build writes into a temporary directory and keeps
-    it only after the checks pass.
+    it only after the checks pass, REL-GEO last.
     """
     if not VERSION_RE.fullmatch(version or ""):
         raise ReleaseError("version must be a short token of letters, digits, '.', '_' or '-'")
     settings = config.release
     _open_licence(settings)  # an unknown licence stops the build before anything is written
+    if settings.open_names:
+        # REL-GEO: names are request-only. A switch that would put them in open/ stops the build.
+        raise ReleaseError(
+            "[release] open_names = true is not allowed: names are request-only (REL-GEO) and go to "
+            "request/roster_names.csv, never to open/. Set open_names = false or remove it."
+        )
     output = (config.data / "release" / version).resolve()
     key_path = (config.work / "release" / f"{version}_key.csv").resolve()
     if _is_inside(key_path, output):
@@ -2556,8 +2522,11 @@ def build_release(
     depths = _depths(config, population)
     if set(depths) != population.published:
         raise ReleaseError("record depth does not cover every published person")
-    roster_fields, roster, withheld_sources = _roster_facts(population, open_names=settings.open_names)
+    roster_fields, roster = _roster_facts(population)
     programme_fields, programmes = _programmes(population, config)
+    # The entrant tables are checked against the roster facts (D5): the site
+    # publishes that roster, so it is the attacker's auxiliary data even though
+    # roster_facts.csv is only in request/.
     edition_rows, generation_rows = _entrant_tables(population, k)
     kind_rows, country_rows, kind_cells, _country_cells, by_kind = _cv_tables(config, population, k)
     depth_rows, _depth_cells = _depth_table(depths, k, publish_total=publish_people_total)
@@ -2569,15 +2538,15 @@ def build_release(
         output=output,
         rng=rng,
     )
-    people = _restricted_people(population, pseudonym, depths, config)
+    people = _request_people(population, pseudonym, depths, config)
     ipw_on = bool(settings.ipw_path)
     ipw_stats: dict[str, object] | None = None
     if ipw_on:
         weights = _read_ipw(config.data / settings.ipw_path)
         weighted = _attach_cv_weights(people, pseudonym, _cv_ledger_ids(config, population), weights)
         ipw_stats = {"people_weighted": weighted, "source": settings.ipw_path}
-    activities = _restricted_activities(config, population, pseudonym, institution_ids)
-    roster_names = _restricted_roster_names(population)
+    activities = _request_activities(config, population, pseudonym, institution_ids)
+    roster_names = _request_roster_names(population)
     _check_roster_names(roster_names, population)
 
     edition_fields = ["programme", "year", "measure", "n_people", "share", "suppressed"]
@@ -2625,12 +2594,11 @@ def build_release(
             venue_ids=institution_ids,
             regions=regions,
         ),
-        "restricted tier",
+        "request tier",
     )
-    roster_urls = {row["source_url"] for row in roster if row.get("source_url")}
-    roster_urls.update(row["source_url"] for row in programmes if row.get("source_url"))
+    # A CV URL that is also a programme page is that page, not a CV row.
+    programme_urls = {row["source_url"] for row in programmes if row.get("source_url")}
     open_tables = {
-        "roster_facts.csv": (roster_fields, roster),
         "programmes.csv": (programme_fields, programmes),
         "edition_year.csv": (edition_fields, edition_rows),
         "entry_generation.csv": (generation_fields, generation_rows),
@@ -2639,21 +2607,17 @@ def build_release(
         "record_depth.csv": (depth_fields, depth_rows),
         "institutions.csv": (institution_fields, institutions),
     }
-    _assert_clear(_open_cv_leaks(open_tables, secrets, roster_urls), "open tier")
+    request_tables = {
+        "roster_facts.csv": (roster_fields, roster),
+        "roster_names.csv": (ROSTER_NAME_FIELDS, roster_names),
+        "people.csv": (people_fields, people),
+        "activities.csv": (activity_fields, activities),
+    }
+    _assert_clear(_open_cv_leaks(open_tables, secrets, programme_urls), "open tier")
     _check_codebook(
         {
-            "open/roster_facts.csv": roster_fields,
-            "open/programmes.csv": programme_fields,
-            "open/edition_year.csv": edition_fields,
-            "open/entry_generation.csv": generation_fields,
-            "open/activity_kind_year.csv": kind_fields,
-            "open/venue_country_period.csv": country_fields,
-            "open/record_depth.csv": depth_fields,
-            "open/institutions.csv": institution_fields,
-            "restricted/people.csv": people_fields,
-            "restricted/activities.csv": activity_fields,
-            "restricted/roster_names.csv": ROSTER_NAME_FIELDS,
-            "restricted/roster_sources_withheld.csv": ["gy_id", "frame_code", "source_url"],
+            **{f"open/{name}": fields for name, (fields, _rows) in open_tables.items()},
+            **{f"request/{name}": fields for name, (fields, _rows) in request_tables.items()},
         },
         ipw=ipw_on,
     )
@@ -2677,11 +2641,11 @@ def build_release(
         "CODEBOOK.md": _codebook(ipw_on, settings.ipw_method),
         "DUA.md": _dua(settings),
     }
-    restricted_texts = {
-        "README.md": _restricted_readme(version, settings),
-        "CODEBOOK.md": _restricted_codebook(ipw_on, settings.ipw_method),
+    request_texts = {
+        "README.md": _request_readme(version, settings),
+        "CODEBOOK.md": _request_codebook(ipw_on, settings.ipw_method),
     }
-    open_zenodo, restricted_zenodo = _zenodo_records(version, settings)
+    open_zenodo = _zenodo_record(version, settings)
     published_name_tokens: set[str] = set()
     for ledger_id in population.published:
         published_name_tokens |= _person_name_tokens(population.artists[ledger_id])
@@ -2696,11 +2660,12 @@ def build_release(
         ),
         "open names",
     )
-    blob = "\n".join(open_texts.values()) + "\n".join(restricted_texts.values())
+    blob = "\n".join(open_texts.values()) + "\n".join(request_texts.values())
     blob += json.dumps(stats, ensure_ascii=False)
-    blob += json.dumps(open_zenodo, ensure_ascii=False) + json.dumps(restricted_zenodo, ensure_ascii=False)
+    blob += json.dumps(open_zenodo, ensure_ascii=False)
     for fields, rows in open_tables.values():
         blob += "\n".join(",".join(row.get(column, "") for column in fields) for row in rows)
+    blob += "\n".join(",".join(row.get(column, "") for column in roster_fields) for row in roster)
     blob += "\n".join(",".join(row.get(column, "") for column in people_fields) for row in people)
     blob += "\n".join(",".join(row.get(column, "") for column in ROSTER_NAME_FIELDS) for row in roster_names)
     # Activities are large. Scan them from the row objects, not one giant string, for hidden tokens.
@@ -2710,10 +2675,10 @@ def build_release(
     for row in activities:
         hidden_buf.append(",".join(row.get(column, "") for column in activity_fields))
         if len(hidden_buf) >= 5000:
-            _assert_clear(_hidden_leaks("\n".join(hidden_buf), privacy), "restricted activities")
+            _assert_clear(_hidden_leaks("\n".join(hidden_buf), privacy), "request activities")
             hidden_buf = []
     if hidden_buf:
-        _assert_clear(_hidden_leaks("\n".join(hidden_buf), privacy), "restricted activities")
+        _assert_clear(_hidden_leaks("\n".join(hidden_buf), privacy), "request activities")
 
     tmp = output.parent / f".{version}.tmp"
     if tmp.exists():
@@ -2721,38 +2686,24 @@ def build_release(
     tmp.mkdir(parents=True)
     try:
         (tmp / "open").mkdir()
-        (tmp / "restricted").mkdir()
+        (tmp / "request").mkdir()
         (tmp / "zenodo").mkdir()
-        written = {
-            "open/roster_facts.csv": (roster_fields, roster),
-            "open/programmes.csv": (programme_fields, programmes),
-            "open/edition_year.csv": (edition_fields, edition_rows),
-            "open/entry_generation.csv": (generation_fields, generation_rows),
-            "open/activity_kind_year.csv": (kind_fields, kind_rows),
-            "open/venue_country_period.csv": (country_fields, country_rows),
-            "open/record_depth.csv": (depth_fields, depth_rows),
-            "open/institutions.csv": (institution_fields, institutions),
-            "restricted/people.csv": (people_fields, people),
-            "restricted/activities.csv": (activity_fields, activities),
-            "restricted/roster_names.csv": (ROSTER_NAME_FIELDS, roster_names),
-            "restricted/roster_sources_withheld.csv": (["gy_id", "frame_code", "source_url"], withheld_sources),
-        }
-        for name, (fields, rows) in written.items():
-            write_csv(path=tmp / name, fields=fields, rows=rows)
+        for tier, tables in (("open", open_tables), ("request", request_tables)):
+            for name, (fields, rows) in tables.items():
+                write_csv(path=tmp / tier / name, fields=fields, rows=rows)
         for name, text in open_texts.items():
             write_text_atomic(tmp / "open" / name, text)
-        for name, text in restricted_texts.items():
-            write_text_atomic(tmp / "restricted" / name, text)
+        for name, text in request_texts.items():
+            write_text_atomic(tmp / "request" / name, text)
         # The paper's number source lives in the open record so the deposit carries it.
         _write_json(tmp / "open" / "stats.json", stats)
         _write_json(tmp / "zenodo" / "open.zenodo.json", open_zenodo)
-        _write_json(tmp / "zenodo" / "restricted.zenodo.json", restricted_zenodo)
         manifest_files = {}
         for path in sorted(tmp.rglob("*")):
             if not path.is_file():
                 continue
             relative = path.relative_to(tmp).as_posix()
-            # zenodo/ is deposit metadata, not a file of either record.
+            # zenodo/ is deposit metadata, not a file of either tier.
             if relative.startswith("zenodo/"):
                 continue
             entry: dict[str, object] = {"sha256": _sha256(path)}
@@ -2769,19 +2720,32 @@ def build_release(
             "open_names": settings.open_names,
             "pseudonym": settings.pseudonym,
             "commercial_use": settings.commercial_use,
-            "note": "sha256 covers every file in open/ and restricted/ except the two copies of this manifest.",
+            "tiers": {"open": "zenodo", "request": REQUEST_TIER},
+            "note": "sha256 covers every file in open/ and request/ except the two copies of this manifest.",
             "counts": {name: manifest_files[name]["rows"] for name in manifest_files if name.endswith(".csv")},
             "files": manifest_files,
         }
         manifest_text = json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
         write_text_atomic(tmp / "open" / "MANIFEST.json", manifest_text)
-        write_text_atomic(tmp / "restricted" / "MANIFEST.json", manifest_text)
+        write_text_atomic(tmp / "request" / "MANIFEST.json", manifest_text)
         release_text = "\n".join(
             path.read_text(encoding="utf-8", errors="replace")
             for path in sorted(tmp.rglob("*"))
             if path.is_file() and path.suffix != ".csv"
         )
         _assert_clear(_hidden_leaks(release_text, privacy), "release documents")
+        # REL-GEO on the bytes as written: every file in open/ and the deposit metadata.
+        deposited = sorted(path for path in (tmp / "open").rglob("*") if path.is_file())
+        deposited.append(tmp / "zenodo" / "open.zenodo.json")
+        headers: dict[str, list[str]] = {}
+        deposited_texts: dict[str, str] = {}
+        for path in deposited:
+            label = path.relative_to(tmp / "open").as_posix() if path.parent == tmp / "open" else "../zenodo/open.zenodo.json"
+            deposited_texts[label] = path.read_text(encoding="utf-8", errors="replace")
+            if path.suffix == ".csv":
+                with path.open(encoding="utf-8", newline="") as handle:
+                    headers[label] = next(csv.reader(handle), [])
+        _assert_clear(open_person_level_leaks(headers, deposited_texts, id_prefix=config.id_prefix), "REL-GEO")
         if output.exists():
             shutil.rmtree(output)
         tmp.rename(output)

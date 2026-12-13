@@ -160,12 +160,12 @@ class ReleaseSettings:
     """``[release]``: the dataset deposit written by ``giye release``.
 
     The open tier defaults to CC BY 4.0; ``licence`` may also be CC-BY-NC-4.0 or CC0-1.0.
-    ``commercial_use`` stays false: the restricted tier is not for commercial
-    use. ``open_names`` stays false so a later hide request can still be
-    honoured. ``pseudonym_secret`` is read only when ``pseudonym`` is
+    ``commercial_use`` stays false: the request files are not for commercial
+    use. ``open_names`` must stay false (true stops the build): names are
+    request-only so a later hide request can still be honoured. ``pseudonym_secret`` is read only when ``pseudonym`` is
     ``stable_hmac``, and that file must not live inside the release directory.
     ``ipw_path`` is optional and relative to the data directory. When set,
-    the restricted person file gains a CV weight column. Empty means no column.
+    the request person file gains a CV weight column. Empty means no column.
     ``ipw_method`` is the archive's own description of how those weights were
     made (model, clipping, remaining imbalance), copied into the codebook.
     """
