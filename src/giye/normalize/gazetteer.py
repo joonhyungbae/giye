@@ -40,12 +40,14 @@ import unicodedata
 from pathlib import Path
 from typing import NamedTuple
 
-# First-level Korean regions the site publishes. Incheon folds into 경기 so the
-# published set stays those region tags; every other province is 기타.
+# First-level Korean regions the site publishes; every other province is 기타.
+# Incheon is its own region since 2026-12-13: the author judged six Incheon
+# institutions (country-fill sample) and read 경기 as the province, which
+# Incheon is not. Before that date Incheon folded into 경기.
 KR_REGION = {
     "11": "서울",
     "13": "경기",
-    "12": "경기",
+    "12": "인천",
     "10": "부산",
     "15": "대구",
     "18": "광주",

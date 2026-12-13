@@ -8,8 +8,8 @@ fallback = '기타'
 screening_tag = '영상'
 medium_min_rows = 2
 
-# Coarse region tags the site snapshot stores. Incheon is tagged 경기 because
-# that is what the production snapshot wrote.
+# Coarse region tags the site snapshot stores. Incheon has its own tag since
+# 2026-12-13 (author judgement: 경기 reads as the province, which Incheon is not).
 [[tags.region]]
 needle = '서울'
 tag = '서울'
@@ -30,7 +30,7 @@ needle = '대전'
 tag = '대전'
 [[tags.region]]
 needle = '인천'
-tag = '경기'
+tag = '인천'
 
 # Medium guess from the ledger's field and category text. Latin words match as whole
 # words (\b): before 2026-10-06 they were substrings, so 'ar' tagged every "art" XR,

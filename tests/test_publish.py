@@ -163,8 +163,8 @@ def test_citation_sentences_match_the_production_dialog():
 
 
 def test_region_and_medium_keep_the_production_lists():
-    # Incheon is tagged 경기 because that is what the production script wrote.
-    assert region_tags("인천", "") == ["경기"]
+    # Incheon has its own tag since 2026-12-13 (경기 reads as the province).
+    assert region_tags("인천", "") == ["인천"]
     assert region_tags("대한민국", "") == ["기타"]
     assert region_tags("France", "") == ["기타"]
     assert guess_medium("video", "") == ["영상"]
