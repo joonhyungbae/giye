@@ -55,12 +55,13 @@ report. Do not decide it yourself.
   robots.txt and platform terms respected; person-level CV rows are pseudonymised and released only under a data-use
   agreement, for the stated legal reason that they combine many published facts into career profiles of living
   people; correction and withdrawal through giye.org/request.
-- Dataset paper target: Journal of Open Humanities Data. Release is tiered: open aggregate tables and roster facts
-  (Zenodo, DOI); pseudonymised person-level CV rows restricted under a published data-use agreement; original evidence
-  bytes and private CV sections never released. Decided 2026-10-10: no commercial use of the restricted tier; the
-  author reviews every access request personally (no automatic approval); no embargo; the open roster facts carry
-  gy_id, programme, year and source URL but no names (names only in the restricted tier, so a later hide request can
-  still be honoured). Licence of the open tier: CC BY-NC 4.0 (author decision 2026-12-13: non-commercial
+- Dataset paper target: Journal of Open Humanities Data. Release is tiered: open programme, institution and
+  aggregate tables with no person-level row (Zenodo, DOI); roster facts, names and pseudonymised CV rows held by the
+  author and provided on request under a published data-use agreement (author decision 2026-12-14, REL-GEO in
+  docs/RELEASE.md; before that the roster facts were planned as open); original evidence bytes and private CV
+  sections never released. Decided 2026-10-10: no commercial use of the request files; the author reviews every
+  access request personally (no automatic approval); no embargo; names sit in their own request file, so a later
+  hide request can still be honoured. Licence of the open tier: CC BY-NC 4.0 (author decision 2026-12-13: non-commercial
   research use only; JOHD has published papers whose data are CC BY-NC).
 - The dataset paper describes the data (dataset-level validation) and cites the SoftwareX paper for the pipeline;
   it does not repeat that paper's audits as its own contribution.
