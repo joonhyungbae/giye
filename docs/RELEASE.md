@@ -42,15 +42,14 @@ deposited anywhere: the author reviews each request at `<site_url>/request` and
 provides the files under `open/DUA.md`. REL-GEO is the rule that says which
 file may be in `open/`. The build has two modes, chosen by `[release] open_roster`.
 
-**Request-only roster (`open_roster = false`, the default).** Author decision of
-2026-12-14: names, `gy_id` rows and career rows are personal information of
-living people. They stay with the author and are provided directly on request.
-Only non-personal files go to Zenodo. `open/` has no person-level rows, and
+**Request-only roster (`open_roster = false`, the software default).** Names,
+`gy_id` rows and career rows are treated as personal information of living
+people: they stay with the author and are provided directly on request, and
+only non-personal files go to the repository. `open/` has no person-level rows, and
 `request/` holds `roster_facts.csv`, `roster_names.csv`, `people.csv` and
 `activities.csv`.
 
-**Open roster (`open_roster = true`).** Author decision of 2026-12-14, evening,
-after comparing the practice of other datasets: the roster layer is deposited.
+**Open roster (`open_roster = true`, the reference archive's setting).** The roster layer is deposited.
 `roster_facts.csv` (who took part in which edition, with the source) and
 `roster_names.csv` (under which name) are written to `open/` and not to
 `request/`. `request/` then holds `people.csv` and `activities.csv` only. The

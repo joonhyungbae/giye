@@ -157,7 +157,7 @@ Optional keys the loader drops and the snapshot still copies when present: `stag
 
 `planned` and `no_public_roster` are accepted because the production sampling-frame page publishes them. They are not a third admission state.
 
-The five criteria were fixed before any candidate programme was examined. Inclusion is the text recorded here, not a decision the software makes after seeing who was selected. The admission set is which of those recorded words are collected.
+In the reference archive the five criteria were written down on 2026-09-20, after the rosters of ten programmes had been collected, and every programme was then judged against them. Inclusion is the text recorded here, not a decision the software makes after seeing who was selected. The admission set is which of those recorded words are collected.
 
 ### Re-collection
 
