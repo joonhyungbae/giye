@@ -55,14 +55,19 @@ report. Do not decide it yourself.
   robots.txt and platform terms respected; person-level CV rows are pseudonymised and released only under a data-use
   agreement, for the stated legal reason that they combine many published facts into career profiles of living
   people; correction and withdrawal through giye.org/request.
-- Dataset paper target: Journal of Open Humanities Data. Release is tiered: open programme, institution and
-  aggregate tables with no person-level row (Zenodo, DOI); roster facts, names and pseudonymised CV rows held by the
-  author and provided on request under a published data-use agreement (author decision 2026-12-14, REL-GEO in
-  docs/RELEASE.md; before that the roster facts were planned as open); original evidence bytes and private CV
-  sections never released. Decided 2026-10-10: no commercial use of the request files; the author reviews every
-  access request personally (no automatic approval); no embargo; names sit in their own request file, so a later
-  hide request can still be honoured. Licence of the open tier: CC BY-NC 4.0 (author decision 2026-12-13: non-commercial
-  research use only; JOHD has published papers whose data are CC BY-NC).
+- Dataset paper target: Journal of Open Humanities Data. Release is tiered (author decision 2026-12-14, evening,
+  `[release] open_roster = true`, REL-GEO in docs/RELEASE.md): open on Zenodo with a DOI are the programme,
+  institution and aggregate tables and the roster files (roster facts with the permanent identifier and source
+  address, and the names), because they repeat what programmes announced and what giye.org already shows; the
+  pseudonymised CV rows (`people.csv`, `activities.csv`) are held by the author and provided on request under a
+  published data-use agreement; original evidence bytes and private CV sections are never released. Earlier the
+  same day every person-level file had been made a request file; the author reversed that for the roster layer after
+  comparing the practice of other datasets. A hide or withdrawal request is honoured by taking the record off the
+  site, leaving it out of the next version and asking Zenodo to withdraw earlier versions; copies already downloaded
+  cannot be recalled, and the privacy page says so. Decided 2026-10-10: no commercial use of the request files; the
+  author reviews every access request personally (no automatic approval); no embargo. Licence of the open tier:
+  CC BY-NC 4.0 (author decision 2026-12-13: non-commercial research use only; JOHD has published papers whose data
+  are CC BY-NC).
 - The dataset paper describes the data (dataset-level validation) and cites the SoftwareX paper for the pipeline;
   it does not repeat that paper's audits as its own contribution.
 
