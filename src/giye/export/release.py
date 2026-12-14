@@ -2741,7 +2741,7 @@ about the Korean media art field. It was not collected to train a model.
 
 ### Composition
 
-{composition_paragraph}
+{composition_paragraph}{_own_paragraph(settings.known_limits)}
 
 ### Preprocessing
 

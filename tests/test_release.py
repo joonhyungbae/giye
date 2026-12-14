@@ -2017,9 +2017,15 @@ licence_note = "  {reason}  "
     assert section(readme, "## Rights, licence and credits").replace(f"\n\n{reason}", "") == section(
         plain_readme, "## Rights, licence and credits"
     )
-    for line in ("custody = 3", "licence_note = false"):
+    for line in ("custody = 3", "licence_note = false", "known_limits = 1"):
         with pytest.raises(TypeError):
             load(_config(tmp_path, line))
+    # The known limits are a paragraph of their own under "Composition", only when stated.
+    limits = "In this version two rows of the example table are a month name."
+    limited = build_release(load(_config(tmp_path, f'known_limits = "{limits}"')), "limits", rng=random.Random(1)).output
+    limited_readme = (limited / "open" / "README.md").read_text(encoding="utf-8")
+    assert f"\n\n{limits}\n" in section(limited_readme, "### Composition") and limited_readme.count(limits) == 1
+    assert limits not in plain_readme and load(_config(tmp_path)).release.known_limits == ""
     production = load(ROOT / "deploy" / "giye.production.toml")
     # The reference archive declares both keys; the author writes the text.
     assert isinstance(production.release.custody, str) and isinstance(production.release.licence_note, str)

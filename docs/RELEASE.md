@@ -30,8 +30,10 @@ optional (see "`stats.json`" below). `custody` and `licence_note` are optional
 statements of the archive, copied into `open/README.md` as paragraphs of their
 own when they are not empty: `custody` (who keeps the request files and what
 happens to them) under "Distribution", `licence_note` (the archive's reason
-for its licence) under "Rights, licence and credits". The package writes no
-default text for either.
+for its licence) under "Rights, licence and credits". `known_limits` is a
+third optional statement: what the archive knows to be wrong or easy to misread
+in the released version, copied under "Composition". The package writes no
+default text for any of them.
 
 ## One deposit and the request files (REL-GEO)
 
