@@ -75,7 +75,7 @@ new_editions = "collected by the maintainer when an edition is published; ended 
 # data/work/release/, not into the deposit.
 [release]
 # The dataset's one title: Zenodo metadata, CITATION.cff, the README citation and the LICENSE line.
-title = "Giye open census tables of Korean media art programmes"
+title = "Giye: open tables of a register of the people of Korean media art, 2000–2026"
 open_names = false
 pseudonym = "per_release"
 licence = "CC-BY-NC-4.0"

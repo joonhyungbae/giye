@@ -2119,15 +2119,16 @@ def _datasheet(stats: dict, settings: ReleaseSettings, version: str, ledger_vers
 
 ## What this is
 
-This deposit is a census of participation in Korean media art programmes.
+This deposit holds the open tables of a register of the people who took part
+in Korean media art programmes.
 It describes the admitted programmes, the institutions that the records of
 at least {settings.k} people name, and — in aggregate — when people entered
 the field and what kinds of activity were published about them. It is for
 description and reuse. It does not rank people, recommend anyone, or decide
 who should be invited.
 
-Words used here: the data paper calls the whole collection the register.
-In these files a row of `programmes.csv` is a programme (the software calls
+Words used here: the register is the whole collection, which the data paper
+describes. In these files a row of `programmes.csv` is a programme (the software calls
 it a frame), `gy_id` is a person's permanent identifier, `pseudonym` is the
 code that changes with each release, and `operators` are a programme's
 organisers.
@@ -2243,7 +2244,7 @@ Datasheets for Datasets, doi:10.1145/3458723).
 
 ### Motivation
 
-The census exists so later work can count participation, entry and recorded
+The register exists so later work can count participation, entry and recorded
 activity without assembling the rosters again. It was built for a data paper
 about the Korean media art field. It was not collected to train a model.
 
@@ -2555,7 +2556,7 @@ By receiving the request files you agree:
 
 1. Research use. You will use the files for the research you named in the request, and for work that reports that research.
 2. No re-identification. You will not try to find out who a pseudonym in `people.csv` or `activities.csv` is, and you will not try to link those rows back to a person or to a `gy_id`.
-3. No linkage to identify people. You will not join these files to another dataset in order to identify a person. Joining to the open institution list on `venue_id` or `funder_id`, and to the open programme list on a programme code, is the use those columns were built for and is not identification of a person.
+3. No linkage to identify people. You will not join these files to another dataset in order to identify a person. Linking the names in `roster_names.csv` to an authority file or to Wikidata is allowed when the accepted request names that linkage. Joining to the open institution list on `venue_id` or `funder_id`, and to the open programme list on a programme code, is the use those columns were built for and is not identification of a person.
 4. No redistribution. You will not publish the files, share them, or deposit them. You may publish aggregates that themselves satisfy the disclosure rules in the codebook (k = {settings.k}, no cell under k, counts rounded to 5).
 5. Citation. You will cite the dataset in the form given in `CITATION.cff` of the open record, and the data paper that describes it.
 6. Deletion on request. If the provider asks you to delete the files, or a person asks through {host}/request and the provider passes that on, you will delete your copies, including backups you control.
@@ -2684,7 +2685,7 @@ authors:
     affiliation: {_cff_plain(settings.creator_affiliation)}{orcid}
 keywords:
   - Korean media art
-  - census
+  - register
   - cultural programmes
   - provenance
 """
@@ -2705,7 +2706,7 @@ def _request_readme(version: str, settings: ReleaseSettings) -> str:
     )
     return f"""# Giye request files {version}
 
-These files hold the person-level rows of the Giye census. They are not
+These files hold the person-level rows of the Giye register. They are not
 deposited on Zenodo or anywhere else. The author provides them directly to a
 recipient whose request was reviewed and accepted.
 
@@ -2765,7 +2766,7 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
             "(Claude, Anthropic); normalisation rules were reviewed by AI agents and judged by "
             "the author before use."
         ),
-        "keywords": ["Korean media art", "census", "cultural programmes", "provenance"],
+        "keywords": ["Korean media art", "register", "cultural programmes", "provenance"],
         "license": _open_licence(settings).zenodo,
         "access_right": "open",
         "language": "eng",

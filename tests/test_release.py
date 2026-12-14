@@ -749,7 +749,7 @@ def test_production_config_reads_the_release_table():
     assert config.release.commercial_use is False
     assert config.release.k == 10
     assert config.release.ipw_path == "work/record_depth/ipw.csv"
-    assert config.release.title == "Giye open census tables of Korean media art programmes"
+    assert config.release.title == "Giye: open tables of a register of the people of Korean media art, 2000–2026"
 
 
 def _append(path: Path, extra: list[dict[str, str]]) -> None:
