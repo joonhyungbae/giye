@@ -162,8 +162,14 @@ class ReleaseSettings:
 
     The open tier defaults to CC BY 4.0; ``licence`` may also be CC-BY-NC-4.0 or CC0-1.0.
     ``commercial_use`` stays false: the request files are not for commercial
-    use. ``open_names`` must stay false (true stops the build): names are
-    request-only so a later hide request can still be honoured. ``pseudonym_secret`` is read only when ``pseudonym`` is
+    use. ``open_names`` must stay false (true stops the build): the retired
+    switch for names in the open tier. ``open_roster`` (default false) decides
+    where the roster layer goes: false keeps ``roster_facts.csv`` and
+    ``roster_names.csv`` in the request files; true writes them to the open
+    tier and makes the tables counted from them exact (author decision,
+    2026-12-14: the roster rows repeat what the programmes announced and what
+    the public site already shows with names; the CV-derived files stay under
+    the agreement). ``pseudonym_secret`` is read only when ``pseudonym`` is
     ``stable_hmac``, and that file must not live inside the release directory.
     ``ipw_path`` is optional and relative to the data directory. When set,
     the request person file gains a CV weight column. Empty means no column.
@@ -182,6 +188,8 @@ class ReleaseSettings:
     """
 
     open_names: bool = False
+    # True writes roster_facts.csv and roster_names.csv to open/ (docs/RELEASE.md, REL-GEO).
+    open_roster: bool = False
     pseudonym: str = "per_release"
     pseudonym_secret: Path | None = None
     licence: str = "CC-BY-4.0"
@@ -390,6 +398,7 @@ KNOWN_TABLES = frozenset(
 RELEASE_KEYS = frozenset(
     {
         "open_names",
+        "open_roster",
         "pseudonym",
         "pseudonym_secret",
         "licence",
@@ -647,6 +656,7 @@ def _release_settings(root: Path, table: dict, publish_site_url: str) -> Release
         site_url = publish_site_url
     return ReleaseSettings(
         open_names=_release_flag(table, "open_names", False),
+        open_roster=_release_flag(table, "open_roster", False),
         pseudonym=pseudonym,
         pseudonym_secret=secret,
         licence=licence.strip(),

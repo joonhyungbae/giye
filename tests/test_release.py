@@ -768,7 +768,9 @@ def test_production_config_reads_the_release_table():
     assert config.release.commercial_use is False
     assert config.release.k == 10
     assert config.release.ipw_path == "work/record_depth/ipw.csv"
-    assert config.release.title == "Giye: open tables of a register of the people of Korean media art, 2000–2026"
+    assert config.release.title == "Giye: A Source-Linked Register of the People of Korean Media Art, 2000–2026"
+    # Author decision 2026-12-14 (evening): the roster files are deposited openly.
+    assert config.release.open_roster is True
 
 
 def _append(path: Path, extra: list[dict[str, str]]) -> None:
@@ -2187,3 +2189,436 @@ def test_the_rule_documents_of_this_checkout_pass_the_open_checks(tmp_path: Path
         assert (output / "open" / name).read_bytes() == (docs / name).read_bytes()
     texts = {name: (docs / name).read_text(encoding="utf-8") for name in release.RULE_DOCUMENTS}
     assert open_person_level_leaks({}, texts) == []
+
+
+# ---- [release] open_roster: the roster files are open files, the CV-derived files stay on request ----
+
+OPEN_ROSTER = """
+open_names = false
+open_roster = true
+pseudonym = "per_release"
+licence = "CC-BY-4.0"
+commercial_use = false
+k = 10
+"""
+ROSTER_FILES = ("roster_facts.csv", "roster_names.csv")
+PSEUDONYM_TOKEN = "ps" + "0a1b2c3d" * 4
+
+
+def _open_the_roster(config_path: Path) -> Path:
+    """Switch an already written test configuration to ``open_roster = true``."""
+    text = config_path.read_text(encoding="utf-8")
+    assert text.count("open_names = false\n") == 1
+    config_path.write_text(text.replace("open_names = false\n", "open_names = false\nopen_roster = true\n"), encoding="utf-8")
+    return config_path
+
+
+def test_open_roster_is_a_boolean_setting_that_defaults_to_false(tmp_path: Path):
+    assert ReleaseSettings().open_roster is False
+    assert load(_config(tmp_path)).release.open_roster is False
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ConfigWarning)
+        assert load(_config(tmp_path, OPEN_ROSTER)).release.open_roster is True
+    assert not caught
+    with pytest.raises(TypeError, match="open_roster must be true or false"):
+        load(_config(tmp_path, 'open_roster = "yes"'))
+    # The reference archive deposits the roster layer (author decision, 2026-12-14).
+    assert load(ROOT / "deploy" / "giye.production.toml").release.open_roster is True
+
+
+def test_open_roster_writes_the_roster_files_to_open_and_the_cv_files_to_request(tmp_path: Path):
+    _write_ledger(tmp_path)
+    result = build_release(load(_config(tmp_path, OPEN_ROSTER)), "roster", rng=random.Random(1))
+    output = result.output
+    for name in ROSTER_FILES:
+        assert (output / "open" / name).is_file() and not (output / "request" / name).exists()
+    assert sorted(path.name for path in (output / "request").iterdir()) == [
+        "CODEBOOK.md",
+        "MANIFEST.json",
+        "README.md",
+        "activities.csv",
+        "people.csv",
+    ]
+    assert not (output / "open" / "people.csv").exists() and not (output / "open" / "activities.csv").exists()
+    roster = _rows(output / "open" / "roster_facts.csv")
+    assert list(roster[0]) == ["gy_id", "frame_code", "programme", "year", "source_url", "collected_at", "staff"]
+    assert len(roster) == 15 and "GY-000001" in {row["gy_id"] for row in roster}
+    names = _rows(output / "open" / "roster_names.csv")
+    assert list(names[0]) == ["gy_id", "name_ko", "name_en", "aliases"]
+    assert len(names) == 15 and names[0]["name_ko"] == "예시인물01"
+    # The same files and rows as the request-only build writes; only the tier differs.
+    plain = build_release(load(_config(tmp_path)), "plain", rng=random.Random(1)).output
+    for name in ROSTER_FILES:
+        assert (output / "open" / name).read_bytes() == (plain / "request" / name).read_bytes()
+    assert sorted(path.name for path in (plain / "request").iterdir()) == [
+        "CODEBOOK.md",
+        "MANIFEST.json",
+        "README.md",
+        "activities.csv",
+        "people.csv",
+        "roster_facts.csv",
+        "roster_names.csv",
+    ]
+
+    # A person hidden by request, a person out of scope and a person of an excluded programme are nowhere.
+    everything = _text(output)
+    assert HIDDEN_EN not in everything and HIDDEN_KO not in everything and "GY-000099" not in everything
+    assert OUTSIDE not in everything and SKIPPED not in everything and "GY-000088" not in everything
+    # Names, person ids and the per-person rows are in the two roster files and in no other open file.
+    for path in sorted((output / "open").iterdir()):
+        if path.name in ROSTER_FILES:
+            continue
+        text = path.read_text(encoding="utf-8")
+        assert "예시인물" not in text and "Example Person" not in text and "GY-0" not in text, path.name
+    assert "GY-0" not in (output / "zenodo" / "open.zenodo.json").read_text(encoding="utf-8")
+    # The code of the request files, the CV address and the titles are in no open file.
+    open_text = _text(output / "open")
+    people = _rows(output / "request" / "people.csv")
+    assert len(people) == 15 and "pseudonym" in people[0] and "gy_id" not in people[0]
+    assert all(row["pseudonym"] not in open_text for row in people)
+    assert CV_URL not in everything and TITLE not in everything and "cv:CV-DEMO" not in everything
+    assert "GY-0" not in _text(output / "request")
+    assert not result.key_path.is_relative_to(output)
+
+    manifest = json.loads((output / "open" / "MANIFEST.json").read_text(encoding="utf-8"))
+    assert (output / "request" / "MANIFEST.json").read_bytes() == (output / "open" / "MANIFEST.json").read_bytes()
+    assert manifest["open_roster"] is True and manifest["open_names"] is False
+    assert manifest["files"]["open/roster_facts.csv"]["rows"] == 15
+    assert manifest["counts"]["open/roster_names.csv"] == 15
+    digest = hashlib.sha256((output / "open" / "roster_facts.csv").read_bytes()).hexdigest()
+    assert manifest["files"]["open/roster_facts.csv"]["sha256"] == digest
+    assert not any(name.startswith("request/roster_") for name in manifest["files"])
+    assert {name for name in manifest["counts"] if name.startswith("request/")} == {
+        "request/people.csv",
+        "request/activities.csv",
+    }
+    assert manifest["tiers"] == {"open": "zenodo", "request": "provided by the author on request; not deposited"}
+    assert "roster_facts.csv and roster_names.csv are in open/" in manifest["note"]
+    plain_manifest = json.loads((plain / "open" / "MANIFEST.json").read_text(encoding="utf-8"))
+    assert plain_manifest["open_roster"] is False and "open_roster" not in plain_manifest["note"]
+    assert "request/roster_facts.csv" in plain_manifest["files"] and "open/roster_facts.csv" not in plain_manifest["files"]
+
+    # The codebook documents the two files where they are, and the request codebook has the CV files only.
+    codebook = (output / "open" / "CODEBOOK.md").read_text(encoding="utf-8")
+    assert "| `open/roster_facts.csv` | `gy_id` |" in codebook and "| `open/roster_names.csv` | `name_ko` |" in codebook
+    assert "request/roster_" not in codebook
+    assert "Names are never in the open record" not in codebook
+    request_codebook = (output / "request" / "CODEBOOK.md").read_text(encoding="utf-8")
+    assert "roster_facts.csv` |" not in request_codebook and "roster_names.csv` |" not in request_codebook
+    assert "| `request/people.csv` | `pseudonym` |" in request_codebook
+    assert "| `request/roster_facts.csv` | `gy_id` |" in (plain / "open" / "CODEBOOK.md").read_text(encoding="utf-8")
+
+
+def test_open_roster_rel_geo_allows_person_columns_in_the_roster_files_only():
+    facts = ["gy_id", "frame_code", "programme", "year", "source_url", "collected_at", "staff"]
+    names = ["gy_id", "name_ko", "name_en", "aliases"]
+    roster_texts = {"roster_facts.csv": "gy_id,frame_code\nGY-000001,EXAMPLE-ALPHA-2020\n", "roster_names.csv": "GY-000001,예시인물01\n"}
+    assert open_person_level_leaks({"roster_facts.csv": facts, "roster_names.csv": names}, roster_texts, open_roster=True) == []
+    # Without the setting the same files are person-level, as before.
+    assert open_person_level_leaks({"roster_facts.csv": facts}, {"roster_facts.csv": roster_texts["roster_facts.csv"]}) == [
+        "open/roster_facts.csv has person-level columns ['gy_id']",
+        "open/roster_facts.csv contains a person id",
+    ]
+    # Every other open file is checked as before: a person column, a name column, a person id.
+    assert open_person_level_leaks({"editions.csv": ["programme", "gy_id"]}, {}, open_roster=True) == [
+        "open/editions.csv has person-level columns ['gy_id']"
+    ]
+    assert open_person_level_leaks({"institutions.csv": ["name", "name_ko"]}, {}, open_roster=True) == [
+        "open/institutions.csv has person-level columns ['name_ko']"
+    ]
+    assert open_person_level_leaks({"programmes.csv": ["code", "name_ko", "name_en"]}, {}, open_roster=True) == []
+    for label in ("README.md", "editions.csv", "MANIFEST.json", "../zenodo/open.zenodo.json"):
+        assert open_person_level_leaks({}, {label: "see GY-000042"}, open_roster=True) == [
+            f"open/{label} contains a person id"
+        ]
+    # The code of the request files and the ledger id are refused in the roster files too.
+    assert open_person_level_leaks({"roster_names.csv": [*names, "pseudonym"]}, {}, open_roster=True) == [
+        "open/roster_names.csv has person-level columns ['pseudonym']"
+    ]
+    assert open_person_level_leaks({"roster_facts.csv": [*facts, "ledger_id"]}, {}, open_roster=True) == [
+        "open/roster_facts.csv has person-level columns ['ledger_id']"
+    ]
+    assert open_person_level_leaks({}, {"roster_names.csv": f"GY-000001,a,b,{PSEUDONYM_TOKEN}\n"}, open_roster=True) == [
+        "open/roster_names.csv contains a pseudonym"
+    ]
+    assert open_person_level_leaks({}, {"roster_facts.csv": "GY-000001,LED-0123456789\n"}, open_roster=True) == [
+        "open/roster_facts.csv contains a ledger id"
+    ]
+    assert open_person_level_leaks({}, {"README.md": f"the code {PSEUDONYM_TOKEN} is"}, open_roster=True) == [
+        "open/README.md contains a pseudonym"
+    ]
+
+
+def test_open_roster_build_stops_on_a_person_id_elsewhere_and_on_a_pseudonym_in_a_roster_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _write_ledger(tmp_path)
+    config_path = _config(tmp_path, OPEN_ROSTER)
+    frames = tmp_path / "frames.yml"
+    original = frames.read_text(encoding="utf-8")
+    frames.write_text(
+        original.replace(
+            "Residents are selected by an open call and a jury.",
+            "Residents such as GY-000003 are selected by an open call and a jury.",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ReleaseError, match="REL-GEO: open/programme_verdicts.csv contains a person id; open/programmes.csv"):
+        build_release(load(config_path), "id-elsewhere", rng=random.Random(1))
+    frames.write_text(original, encoding="utf-8")
+
+    real_names = release._request_roster_names
+
+    def names_with_a_code(population):
+        rows = real_names(population)
+        rows[0]["aliases"] = PSEUDONYM_TOKEN
+        return rows
+
+    monkeypatch.setattr(release, "_request_roster_names", names_with_a_code)
+    with pytest.raises(ReleaseError, match="REL-GEO: open/roster_names.csv contains a pseudonym"):
+        build_release(load(config_path), "code-in-roster", rng=random.Random(1))
+    for version in ("id-elsewhere", "code-in-roster"):
+        assert not (tmp_path / "data" / "release" / version).exists()
+        assert not (tmp_path / "data" / "release" / f".{version}.tmp").exists()
+
+
+def test_open_roster_still_stops_on_open_names_a_hidden_person_and_a_name_in_prose(tmp_path: Path):
+    _write_ledger(tmp_path)
+    with pytest.raises(ReleaseError, match="open_roster = true") as stopped:
+        build_release(load(_config(tmp_path, OPEN_ROSTER.replace("open_names = false", "open_names = true"))), "names")
+    assert "request-only" in str(stopped.value)
+    # A published name in another open file stops the build: the roster files are the only exception.
+    config_path = _config(tmp_path, OPEN_ROSTER)
+    frames = tmp_path / "frames.yml"
+    original = frames.read_text(encoding="utf-8")
+    frames.write_text(
+        original.replace("Residents are selected by an open call and a jury.", "Example Person 02 was selected by a jury."),
+        encoding="utf-8",
+    )
+    with pytest.raises(ReleaseError, match="open names: open/programmes.csv column access_mode contains a published name"):
+        build_release(load(config_path), "name-elsewhere", rng=random.Random(1))
+    # A hidden person stops the build wherever the name is, as in the request-only build.
+    frames.write_text(
+        original.replace("Residents are selected by an open call and a jury.", f"{HIDDEN_EN} was selected by a jury."),
+        encoding="utf-8",
+    )
+    with pytest.raises(ReleaseError, match="a hidden name is in the release"):
+        build_release(load(config_path), "hidden", rng=random.Random(1))
+    assert not (tmp_path / "data" / "release").exists() or not any((tmp_path / "data" / "release").iterdir())
+
+
+def test_open_roster_cv_check_reads_the_roster_files_and_takes_a_roster_source_as_one(tmp_path: Path):
+    facts = ["gy_id", "frame_code", "programme", "year", "source_url", "collected_at", "staff"]
+    secrets = {"cv_urls": {CV_URL}, "titles": {"GY-000001", "2020-06-01", "0", "Example Alias"}}
+    row = {
+        "gy_id": "GY-000001",
+        "frame_code": "EXAMPLE-ALPHA-2020",
+        "programme": "EXAMPLE-ALPHA",
+        "year": "2020",
+        "source_url": CV_URL,
+        "collected_at": "2020-06-01",
+        "staff": "0",
+    }
+    tables = {
+        "roster_facts.csv": (facts, [row]),
+        "roster_names.csv": (["gy_id", "name_ko", "name_en", "aliases"], [{"gy_id": "GY-000001", "aliases": "Example Alias"}]),
+    }
+    # The row's own source is a roster source. An id, a date or a flag that equals a title is the column's own value.
+    assert release._open_cv_leaks(tables, secrets, {CV_URL}) == []
+    assert release._open_cv_leaks(tables, secrets, set()) == ["open/roster_facts.csv column source_url contains a CV URL"]
+    # Another open table gets no such allowance for the same columns.
+    assert release._open_cv_leaks({"editions.csv": (["staff"], [{"staff": "0"}])}, secrets, set()) == [
+        "open/editions.csv column staff equals a CV or activity title"
+    ]
+    assert release._open_cv_leaks({"roster_facts.csv": ([*facts, "origin"], [{**row, "origin": "cv:CV-DEMO"}])}, secrets, {CV_URL}) == [
+        "open/roster_facts.csv has CV-row columns ['origin']",
+        "open/roster_facts.csv column origin contains a cv: origin",
+    ]
+    # On a build: a roster row whose source is also a CV address is written; the same address in a
+    # request-only build stays in request/ and reaches no open file.
+    _write_ledger(tmp_path)
+    membership_path = tmp_path / "data" / "ledger" / "frame_membership.csv"
+    membership = _rows(membership_path)
+    membership[0]["source_url"] = CV_URL
+    write_csv(path=membership_path, fields=MEMBERSHIP_FIELDS, rows=membership)
+    output = build_release(load(_config(tmp_path, OPEN_ROSTER)), "shared-source", rng=random.Random(1)).output
+    assert [row["source_url"] for row in _rows(output / "open" / "roster_facts.csv")].count(CV_URL) == 1
+    for path in sorted((output / "open").iterdir()):
+        if path.name != "roster_facts.csv":
+            assert CV_URL not in path.read_text(encoding="utf-8"), path.name
+    plain = build_release(load(_config(tmp_path)), "shared-source-plain", rng=random.Random(1)).output
+    assert CV_URL not in _text(plain / "open")
+
+
+def test_open_roster_makes_the_four_roster_tables_exact_and_leaves_the_cv_tables_alone(tmp_path: Path):
+    config_path = _write_registry_ledger(tmp_path)
+    plain = build_release(load(config_path), "rounded", rng=random.Random(1)).output
+    output = build_release(load(_open_the_roster(config_path)), "exact", rng=random.Random(1)).output
+    roster = _rows(output / "open" / "roster_facts.csv")
+
+    # editions.csv: the exact count of every edition, also under k; never the token.
+    editions = {(row["programme"], row["year"]): row for row in _rows(output / "open" / "editions.csv")}
+    assert {key: row["n_people"] for key, row in editions.items()} == {
+        ("EXAMPLE-ALPHA", "2020"): "12",
+        ("EXAMPLE-ALPHA", "2021"): "3",
+        ("EXAMPLE-BETA", "2022"): "13",
+        ("EXAMPLE-GAMMA", "undated"): "4",
+    }
+    # The other columns are what the request-only build writes.
+    rounded_editions = {(row["programme"], row["year"]): row for row in _rows(plain / "open" / "editions.csv")}
+    assert rounded_editions[("EXAMPLE-ALPHA", "2021")]["n_people"] == "suppressed"
+    for key, row in editions.items():
+        assert {**row, "n_people": ""} == {**rounded_editions[key], "n_people": ""}
+    # A reader can redo the count from the open roster facts.
+    recount: dict[tuple[str, str], set[str]] = {}
+    for row in roster:
+        recount.setdefault((row["programme"], row["year"] or "undated"), set()).add(row["gy_id"])
+    assert {key: str(len(people)) for key, people in recount.items()} == {key: row["n_people"] for key, row in editions.items()}
+
+    # programme_overlap.csv: every pair that shares a person, exact; the same code twice is the entrants.
+    overlap = _rows(output / "open" / "programme_overlap.csv")
+    assert [(row["programme_a"], row["programme_b"], row["n_people"]) for row in overlap] == [
+        ("EXAMPLE-ALPHA", "EXAMPLE-ALPHA", "15"),
+        ("EXAMPLE-ALPHA", "EXAMPLE-BETA", "12"),
+        ("EXAMPLE-ALPHA", "EXAMPLE-GAMMA", "4"),
+        ("EXAMPLE-BETA", "EXAMPLE-BETA", "12"),
+        ("EXAMPLE-BETA", "EXAMPLE-GAMMA", "3"),
+        ("EXAMPLE-GAMMA", "EXAMPLE-GAMMA", "4"),
+    ]
+    entrants: dict[str, set[str]] = {}
+    for row in roster:
+        if row["staff"] == "0":
+            entrants.setdefault(row["programme"], set()).add(row["gy_id"])
+    for row in overlap:
+        assert int(row["n_people"]) == len(entrants[row["programme_a"]] & entrants[row["programme_b"]])
+
+    # edition_year.csv and entry_generation.csv: every cell, exact, plain percent, never a bound.
+    first = _rows(output / "open" / "edition_year.csv")
+    assert [(row["programme"], row["year"], row["measure"], row["n_people"], row["share"], row["suppressed"]) for row in first] == [
+        ("EXAMPLE-ALPHA", "2020", "first_timers", "12", "80", "no"),
+        ("EXAMPLE-ALPHA", "2021", "first_timers", "3", "20", "no"),
+        ("EXAMPLE-BETA", "2022", "first_timers", "12", "100", "no"),
+        ("EXAMPLE-GAMMA", "undated", "first_timers", "4", "100", "no"),
+    ]
+    generations = _rows(output / "open" / "entry_generation.csv")
+    assert [(row["programme"], row["generation"], row["n_people"], row["share"], row["suppressed"]) for row in generations] == [
+        ("EXAMPLE-ALPHA", "GEN-2020", "15", "100", "no"),
+        ("EXAMPLE-BETA", "GEN-2020", "12", "100", "no"),
+        ("EXAMPLE-GAMMA", "GEN-2020", "4", "100", "no"),
+    ]
+    for name in ("editions.csv", "programme_overlap.csv", "edition_year.csv", "entry_generation.csv"):
+        text = (output / "open" / name).read_text(encoding="utf-8")
+        assert "suppressed,\n" not in text and ",suppressed," not in text and ">=90" not in text, name
+    # The request-only build of the same ledger leaves the cells under k out.
+    assert [row["programme"] for row in _rows(plain / "open" / "entry_generation.csv")] == ["EXAMPLE-ALPHA", "EXAMPLE-BETA"]
+    assert "EXAMPLE-GAMMA" not in (plain / "open" / "programme_overlap.csv").read_text(encoding="utf-8")
+
+    # The tables that count CV rows or records are the same bytes in both modes (D1–D5).
+    for name in ("activity_kind_year.csv", "venue_country_period.csv", "record_depth.csv", "institutions.csv", "stats.json"):
+        assert (output / "open" / name).read_bytes() == (plain / "open" / name).read_bytes(), name
+    for name in ("programmes.csv", "programme_verdicts.csv"):
+        assert (output / "open" / name).read_bytes() == (plain / "open" / name).read_bytes(), name
+    kinds = _rows(output / "open" / "activity_kind_year.csv")
+    assert all(row["n_people"] in {"suppressed", ">=90"} or int(row["n_people"]) % 5 == 0 for row in kinds)
+
+    # The codebook defines the count columns as exact and says why.
+    codebook = (output / "open" / "CODEBOOK.md").read_text(encoding="utf-8")
+
+    def definition(table: str, column: str) -> str:
+        return next(line for line in codebook.splitlines() if line.startswith(f"| `open/{table}` | `{column}` |"))
+
+    for table in ("editions.csv", "programme_overlap.csv", "edition_year.csv", "entry_generation.csv"):
+        line = definition(table, "n_people")
+        assert "xact" in line and "open/roster_facts.csv" in line and "contradict that file" in line, table
+        assert "ounded to 5" not in line and "omitted, so" not in line, table
+    assert "Every pair that shares at least one person is written" in definition("programme_overlap.csv", "n_people")
+    assert "Not additive" in definition("programme_overlap.csv", "n_people")
+    assert "from the exact counts" in definition("edition_year.csv", "share")
+    assert ">=90" not in definition("entry_generation.csv", "share")
+    assert "Always no" in definition("edition_year.csv", "suppressed")
+    assert "The cell is suppressed when this is under k" in definition("activity_kind_year.csv", "n_people")
+    plain_codebook = (plain / "open" / "CODEBOOK.md").read_text(encoding="utf-8")
+    assert "| `open/edition_year.csv` | `n_people` | string | D4, D5 | Rounded to 5." in plain_codebook
+
+
+def test_open_roster_texts_describe_the_open_roster_and_the_default_texts_are_unchanged(tmp_path: Path):
+    _write_ledger(tmp_path)
+    plain = build_release(load(_config(tmp_path)), "plain", rng=random.Random(1)).output
+    output = build_release(load(_config(tmp_path, OPEN_ROSTER)), "roster", rng=random.Random(1)).output
+
+    readme = (output / "open" / "README.md").read_text(encoding="utf-8")
+    assert "| `roster_facts.csv` | open |" in readme and "| `roster_names.csv` | open |" in readme
+    assert "| `people.csv` | request |" in readme and "| `activities.csv` | request |" in readme
+    assert "It has no person-level rows." not in readme
+    assert "The roster files are `roster_facts.csv`" in readme and "Their rows are\nperson-level." in readme
+    assert "They repeat what the programmes announced" in readme
+    assert "(`people.csv` and `activities.csv`) are not\ndeposited." in readme
+    assert "career profiles of living people" in readme
+    assert "## How to request the career files" in readme and "## How to request the person-level files" not in readme
+    assert "The files provided on request are `people.csv` and\n`activities.csv`" in readme
+    assert "Their\ncounts are exact and every cell is written." in readme
+    assert "its `n_people` is `suppressed`" not in readme and "a pair under 10 is left out" not in readme
+    assert "the exact number of people on its roster" in readme
+    assert "The open record does not contain CV\nrows" in readme
+    assert "does not contain roster rows" not in readme
+    withdrawal = readme.split("## How to ask for a correction or a withdrawal\n", 1)[1].split("\n## ", 1)[0]
+    assert "takes the name and the records down" in withdrawal
+    assert "rows are left out of the next version of this record" in withdrawal
+    assert "asks the\nrepository to withdraw the earlier versions" in withdrawal
+    assert "downloaded cannot be recalled" in withdrawal
+    assert "no person-level file is deposited" not in withdrawal
+
+    dua = (output / "open" / "DUA.md").read_text(encoding="utf-8")
+    assert "covers the request files (`request/`): `people.csv` and\n`activities.csv`." in dua
+    assert "this agreement does not cover them" in dua
+    assert (
+        "you will not link the codes of `people.csv` or `activities.csv` to a `gy_id`, to a name or to rows of the "
+        "open roster files (`roster_facts.csv` and `roster_names.csv`)."
+    ) in dua
+    assert "authority file" not in dua and "Wikidata" not in dua
+    assert "Joining to the open institution list on `venue_id` or `funder_id`" in dua
+    for clause in ("1. Research use.", "2. No re-identification.", "3. No linkage to identify people.", "4. No redistribution.", "5. Citation.", "6. Deletion on request.", "7. Contact.", "8. Security.", "9. Term.", "10. Parties."):
+        assert clause in dua, clause
+    assert "Commercial use is not allowed." in dua
+    assert "The author reviews every request. There is no automatic approval and no embargo." in dua
+
+    request_readme = (output / "request" / "README.md").read_text(encoding="utf-8")
+    assert "- `roster_facts.csv`" not in request_readme and "- `roster_names.csv`" not in request_readme
+    assert "- `people.csv`" in request_readme and "- `activities.csv`" in request_readme
+    assert "are in the open record and not in this folder" in request_readme
+    description = json.loads((output / "zenodo" / "open.zenodo.json").read_text(encoding="utf-8"))["description"]
+    assert "The roster files list who took part in which edition" in description
+    assert "Counts taken from the roster files are exact." in description
+    assert "Career rows derived from CVs" in description and "are not deposited" in description
+    assert "Person-level files (roster rows, names" not in description
+    for text in (readme, dua, request_readme, description, _text(output / "open"), _text(output / "request")):
+        for word in ("exempt", "ethics committee", "unlawful", "anonymous", "anonymised"):
+            assert word not in text.lower(), word
+
+    # The request-only build says what it said before the setting existed.
+    plain_readme = (plain / "open" / "README.md").read_text(encoding="utf-8")
+    assert "It has no person-level rows." in plain_readme
+    assert "| `roster_facts.csv` | request |" in plain_readme and "| `roster_names.csv` | request |" in plain_readme
+    assert "## How to request the person-level files" in plain_readme
+    assert "which is why\nno person-level file is deposited." in plain_readme
+    assert "does not contain roster rows, names, `gy_id` values or CV rows" in plain_readme
+    plain_dua = (plain / "open" / "DUA.md").read_text(encoding="utf-8")
+    assert "`roster_facts.csv`,\n`roster_names.csv`, `people.csv` and `activities.csv`" in plain_dua
+    assert "Linking the names in `roster_names.csv` to an authority file or to Wikidata is allowed" in plain_dua
+    assert "you will not try to link those rows back to a person or to a `gy_id`." in plain_dua
+    assert "- `roster_facts.csv`" in (plain / "request" / "README.md").read_text(encoding="utf-8")
+    plain_description = json.loads((plain / "zenodo" / "open.zenodo.json").read_text(encoding="utf-8"))["description"]
+    assert "Person-level files (roster rows, names and career rows) are not deposited" in plain_description
+
+
+def test_open_roster_build_passes_with_the_rule_documents_of_this_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """docs/RELEASE.md describes ids and pseudonym tokens in words, so the copy passes REL-GEO in both modes."""
+    monkeypatch.undo()
+    monkeypatch.setattr(release, "_git_output", lambda arguments, cwd: None)
+    _write_ledger(tmp_path)
+    output = build_release(load(_config(tmp_path, OPEN_ROSTER)), "real-docs-roster", rng=random.Random(1)).output
+    for name in release.RULE_DOCUMENTS:
+        assert (output / "open" / name).read_bytes() == (ROOT / "docs" / name).read_bytes()
+    texts = {name: (ROOT / "docs" / name).read_text(encoding="utf-8") for name in release.RULE_DOCUMENTS}
+    assert open_person_level_leaks({}, texts, open_roster=True) == []
+    assert "open_roster" in texts["RELEASE.md"]

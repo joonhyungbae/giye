@@ -109,7 +109,9 @@ self-contained and carries no local absolute path.
 `open/` (licence from `[release] licence`, default CC BY 4.0; programmes, institutions and
 disclosure-controlled aggregates, no person-level rows) and `request/` (roster facts with `gy_id`
 and source URL, `roster_names.csv`, pseudonymised people and activity rows), which is never
-deposited and is provided by the author on request. `zenodo/open.zenodo.json` holds the deposit
+deposited and is provided by the author on request. With `[release] open_roster = true` the two
+roster files are written to `open/` and only the pseudonymised people and activity rows stay in
+`request/`. `zenodo/open.zenodo.json` holds the deposit
 metadata. The pseudonym key stays in `<data>/work/release/`. See [docs/RELEASE.md](docs/RELEASE.md).
 
 `giye collect` on the demo config writes under `examples/demo/data/`. `giye demo` does not: it

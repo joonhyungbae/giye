@@ -176,7 +176,8 @@ Read by `giye release`. An omitted table keeps the defaults. `license` is an ali
 
 | Key | Type | Default | Required | Read by | Example |
 |---|---|---|---|---|---|
-| `open_names` | bool | `false` | no | `giye.export.release`. Must stay false: names are request-only (REL-GEO) and `true` stops the build. Names are written only to `request/roster_names.csv`. | `false` |
+| `open_names` | bool | `false` | no | `giye.export.release`. Must stay false: `true` stops the build, and the message points to `open_roster`. Under this switch names are request-only (REL-GEO). | `false` |
+| `open_roster` | bool | `false` | no | `giye.export.release`. Where the roster layer goes. `false`: `roster_facts.csv` and `roster_names.csv` are request files, and `open/` holds no person-level row. `true`: both are written to `open/` (the deposit), `request/` holds `people.csv` and `activities.csv` only, and the four tables counted from the roster facts (`editions.csv`, `programme_overlap.csv`, `edition_year.csv`, `entry_generation.csv`) carry exact counts. The guards, the data-use agreement and every generated text follow the setting (docs/RELEASE.md, "One deposit and the request files"). | `false` |
 | `pseudonym` | string | `"per_release"` | no | `per_release` draws a new token each build. `stable_hmac` is HMAC-SHA256 of the ledger id, truncated, and needs `pseudonym_secret`. | `"per_release"` |
 | `pseudonym_secret` | path | unset | yes, for `stable_hmac` | A file outside `<data>/release/`. Not read for `per_release`. | `"../data/work/release/pseudonym.key"` |
 | `licence` | string | `"CC-BY-4.0"` | no | Open-tier licence, written into the manifest, datasheet, agreement, `LICENSE`, `CITATION.cff` and Zenodo metadata. One of `CC-BY-4.0`, `CC-BY-NC-4.0`, `CC0-1.0`; another value stops the build. | `"CC-BY-NC-4.0"` |

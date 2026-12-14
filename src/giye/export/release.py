@@ -6,10 +6,15 @@ What: writes ``<data>/release/<version>/``. ``open/`` is the Zenodo deposit
 editions, programme overlap, disclosure-controlled aggregates, institutions of
 at least ``k`` people, the datasheet, codebook, data-use agreement, citation,
 licence, manifest, and copies of the software's rule documents when the build
-runs from a checkout that has them). It holds no person-level row. ``request/`` holds the
-person-level files (roster facts with ``gy_id`` and source URL, names,
-pseudonymised people and activity-channel rows). It is never deposited: the
-author provides it on request under the agreement. ``zenodo/open.zenodo.json``
+runs from a checkout that has them). ``request/`` is never deposited: the
+author provides it on request under the agreement. ``[release] open_roster``
+decides where the roster layer goes. With ``false`` (the default) ``open/``
+holds no person-level row and ``request/`` holds every person-level file
+(roster facts with ``gy_id`` and source URL, names, pseudonymised people and
+activity-channel rows). With ``true`` the roster facts and the names are
+written to ``open/``, the four tables counted from them carry exact counts,
+and ``request/`` holds the pseudonymised people and activity-channel rows
+only. ``zenodo/open.zenodo.json``
 is the deposit metadata and is not a file of either tier. ``open/stats.json``
 is the count file a paper cites. The pseudonym map is written to
 ``<data>/work/release/<version>_key.csv``, never inside the release directory.
@@ -19,10 +24,15 @@ open record does not carry that weight.
 
 Why: REL-GEO (author decision, 2026-12-14). Names, ``gy_id`` rows and career
 rows are personal information of living people. They stay with the author and
-are provided directly on request; only non-personal files go to Zenodo. Who is
-included is the same set the site publishes (``published_ids`` and
-``giye.export.privacy``). Aggregates follow disclosure rules D1–D5 in
-docs/CAREER.md.
+are provided directly on request; only non-personal files go to Zenodo. The
+same day (evening) the author decided that an archive may open the roster
+layer (``open_roster``): the roster rows repeat what the programmes published
+and what the public site already shows with names, while the CV-derived rows
+combine many published facts into career profiles of living people, so those
+stay under the agreement in both modes. Who is included is the same set the
+site publishes (``published_ids`` and ``giye.export.privacy``). Aggregates
+follow disclosure rules D1–D5 in docs/CAREER.md; with ``open_roster`` the
+tables that are group-bys of the open roster file are exact instead.
 
 How to run (the venv interpreter):
   .venv/bin/giye release --config deploy/giye.production.toml --version 2026-10-10
@@ -33,7 +43,9 @@ from another published aggregate or from a published total, ``people.csv`` or
 ``activities.csv`` holds a ledger name, ``gy_id``, URL or title, an open file
 holds a CV row, a person hidden by request appears anywhere in the release, an
 open file carries a published person's name token, an open file has a
-person-level column or a ``GY-000000`` style id (REL-GEO), or the file named by
+person-level column or a ``GY-000000`` style id (REL-GEO; with ``open_roster``
+the two roster files may carry ``gy_id`` and names, and no open file may carry
+a pseudonym or a ledger id), or the file named by
 ``[release] judgements_path`` is missing, is not a JSON object, or holds a
 person id, a ledger id or a pseudonym.
 """
@@ -122,6 +134,8 @@ PSEUDONYM_RE = re.compile(r"^ps[0-9a-f]{32}$")
 # (``LED-`` and ten hex digits). Both are searched in the judgements file.
 PSEUDONYM_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])ps[0-9a-f]{32}(?![0-9A-Za-z])")
 LEDGER_ID_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])LED-[0-9a-f]{10}(?![0-9A-Za-z])")
+# Any id-shaped token (letters, digits, '-' and '_'), to compare with the archive's own ledger ids.
+_ID_TOKEN_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z_-]*")
 YEAR_RE = re.compile(r"^\d{4}$")
 CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -184,6 +198,34 @@ _PROGRAMME_NAME_COLUMNS = {
     "programme_verdicts.csv": frozenset({"name_ko", "name_en"}),
 }
 REQUEST_TIER = "provided by the author on request; not deposited"
+
+# The roster layer: who took part in which edition, and under which name. With
+# ``[release] open_roster`` these two files are written to open/ and not to request/
+# (author decision, 2026-12-14). Why: the rows repeat what the programmes published and what
+# the public site already shows with names. people.csv and activities.csv are derived from
+# CVs and combine many published facts into career profiles of living people, so they stay
+# request-only in both modes.
+ROSTER_FILES = ("roster_facts.csv", "roster_names.csv")
+# REL-GEO with an open roster: the person-level columns the two roster files may carry.
+# ``pseudonym`` and ``ledger_id`` are not among them: the pseudonym is the code of the
+# request files, and a pseudonym beside a ``gy_id`` or a name would undo it.
+_ROSTER_PERSON_COLUMNS = frozenset({"gy_id", "name_ko", "name_en"})
+
+# Roster-derived tables (editions.csv, programme_overlap.csv, edition_year.csv,
+# entry_generation.csv) and the ``exact`` mode of their builders. Rule: when the roster
+# facts are an open file, these four tables carry exact counts and every cell; no count is
+# rounded, omitted or written as ``suppressed``, and a share is the plain percent. Reason:
+# each of these counts is a group-by of open/roster_facts.csv that any reader can redo, so a
+# rounded or withheld cell would protect nothing and would contradict the exact rows beside
+# it. When the roster facts are request-only, ``exact`` is false and D1, D3 and D4 apply as
+# before. The CV and record tables (activity_kind_year.csv, venue_country_period.csv,
+# record_depth.csv, institutions.csv, stats.json) depend on CV rows or links, which stay
+# closed, so D1–D5 apply to them in both modes.
+
+
+def _open_file_names(open_roster: bool) -> frozenset[str]:
+    """The CSV tables ``open/`` holds: ``OPEN_FILES``, and the roster files with an open roster."""
+    return frozenset(OPEN_FILES) | (frozenset(ROSTER_FILES) if open_roster else frozenset())
 
 
 class ReleaseError(GiyeError):
@@ -764,11 +806,14 @@ def open_name_leaks(
 
 
 def _roster_facts(population: _Population) -> tuple[list[str], list[dict[str, str]]]:
-    """One row per published person and admitted roster edition, for ``request/``.
+    """One row per published person and admitted roster edition.
+
+    The file goes to ``request/``, or to ``open/`` with ``[release] open_roster``.
 
     ``source_url`` is the membership row's own source. When it is not
-    http(s), the frame registry's page is used instead. The file is not
-    deposited (REL-GEO), so a per-person URL that embeds a name stays.
+    http(s), the frame registry's page is used instead. A per-person URL that
+    embeds a name stays: request-only, the file is not deposited (REL-GEO);
+    open, the names are deposited beside it in ``roster_names.csv``.
 
     ``staff`` is the result of the role test (R1, ``_is_staff``) for that
     person and edition. The open entry tables count the first non-staff year,
@@ -958,7 +1003,9 @@ def _rounded_or_suppressed(n: int, k: int) -> str:
     return str(rounded)
 
 
-def _editions(population: _Population, roster: Sequence[Mapping[str, str]], k: int) -> list[dict[str, str]]:
+def _editions(
+    population: _Population, roster: Sequence[Mapping[str, str]], k: int, *, exact: bool = False
+) -> list[dict[str, str]]:
     """One row per roster edition: a group-by of the roster facts on programme and year.
 
     An edition is what ``stats["editions"]`` counts, a (programme, year) pair
@@ -979,6 +1026,10 @@ def _editions(population: _Population, roster: Sequence[Mapping[str, str]], k: i
     no source host is written. An edition under ``k`` keeps its row, because
     the other columns are facts about the edition, and its count is the token
     ``suppressed``.
+
+    ``exact`` (the roster facts are an open file; see the rule above
+    ``_open_file_names``): ``n_people`` is the exact count of every edition,
+    never rounded and never ``suppressed``.
     """
     people: dict[tuple[str, str], set[str]] = defaultdict(set)
     dates: dict[tuple[str, str], list[str]] = defaultdict(list)
@@ -999,7 +1050,7 @@ def _editions(population: _Population, roster: Sequence[Mapping[str, str]], k: i
             {
                 "programme": programme,
                 "year": year,
-                "n_people": _rounded_or_suppressed(len(members), k),
+                "n_people": str(len(members)) if exact else _rounded_or_suppressed(len(members), k),
                 "partial": "yes" if partial else "no",
                 "declared_size": str(declared.size) if declared is not None else "",
                 "declared_size_source": declared.source if declared is not None else "",
@@ -1010,7 +1061,7 @@ def _editions(population: _Population, roster: Sequence[Mapping[str, str]], k: i
     return rows
 
 
-def _programme_overlap(population: _Population, k: int) -> list[dict[str, str]]:
+def _programme_overlap(population: _Population, k: int, *, exact: bool = False) -> list[dict[str, str]]:
     """People who entered both of two admitted programmes, and each programme's own entrants.
 
     Entering is a non-staff roster row (R1, ``_is_staff``), the same test the
@@ -1021,6 +1072,11 @@ def _programme_overlap(population: _Population, k: int) -> list[dict[str, str]]:
     A count under ``k`` is left out, never written as ``suppressed``: the
     convention of the entry tables, which are group-bys of the same roster. A
     count that rounds to 0 is left out too (possible only at ``k`` under 3).
+
+    ``exact`` (the roster facts are an open file; see the rule above
+    ``_open_file_names``): every pair with at least one shared person is
+    written with its exact count, and the row with the same code twice is the
+    exact number of entrants. A pair that shares nobody has no row.
     """
     entrants: dict[str, set[str]] = defaultdict(set)
     for ledger_id in population.published:
@@ -1036,6 +1092,10 @@ def _programme_overlap(population: _Population, k: int) -> list[dict[str, str]]:
     for index, first in enumerate(codes):
         for second in codes[index:]:
             n_people = len(entrants[first] & entrants[second])
+            if exact:
+                if n_people > 0:
+                    rows.append({"programme_a": first, "programme_b": second, "n_people": str(n_people)})
+                continue
             rounded = round_to_5(n_people)
             if n_people < k or rounded == 0:
                 continue
@@ -1093,7 +1153,7 @@ def _programme_source(frame: object, code: str, config: Config) -> str:
     return fallback or source
 
 
-def _staff_shares(cells: dict[tuple, Cell], programme_index: int) -> None:
+def _staff_shares(cells: dict[tuple, Cell], programme_index: int, *, exact: bool = False) -> None:
     """Share of the full staff-adjusted group, including cells that will be omitted.
 
     The denominator is every entrant in the programme, so an omitted cell under
@@ -1103,6 +1163,11 @@ def _staff_shares(cells: dict[tuple, Cell], programme_index: int) -> None:
     percent does not give away the exact total or the omitted cells. A total
     that rounds to 0 leaves the share empty; no such cell reaches the file at
     ``k`` of 3 or more.
+
+    ``exact`` (the roster facts are an open file; see the rule above
+    ``_open_file_names``): the share is the whole percent of the exact count
+    over the exact total, halves up, with no ``>=90`` bound. The counts
+    beside it are exact, so the percent gives away nothing they do not.
     """
     grouped: dict[str, list[Cell]] = defaultdict(list)
     for key, cell in cells.items():
@@ -1112,26 +1177,33 @@ def _staff_shares(cells: dict[tuple, Cell], programme_index: int) -> None:
         if total <= 0:
             continue
         for cell in group:
-            if cell.n_people / total >= CONCENTRATION:
+            if exact:
+                cell.share = str(_round_half_up(100 * cell.n_people / total))
+            elif cell.n_people / total >= CONCENTRATION:
                 cell.share = BOUND
             else:
                 cell.share = rounded_share(cell.n_people, total)
 
 
-def _staff_row(cell: Cell, k: int) -> dict[str, str] | None:
+def _staff_row(cell: Cell, k: int, *, exact: bool = False) -> dict[str, str] | None:
     """Omit a staff-adjusted cell under ``k``. Publish ``round_to_5`` otherwise.
 
     ``apply_disclosure`` is not used. It would store ``suppress`` on this
     group-by, and a suppressed cell would equal a count ``roster_facts``
-    already shows. ``roster_facts`` is not in ``open/``, but the site
-    publishes the same rows, so it stays the auxiliary data this check
-    assumes an attacker holds.
+    already shows. With a request-only roster ``roster_facts`` is not in
+    ``open/``, but the site publishes the same rows, so it stays the
+    auxiliary data this check assumes an attacker holds.
+
+    ``exact`` (the roster facts are an open file; see the rule above
+    ``_open_file_names``): no cell is omitted and the count is written as it
+    is.
     """
-    if cell.n_people < k:
+    if cell.n_people < k and not exact:
         return None
     if cell.status == "suppress" or cell.share == SUPPRESSED:
         raise ReleaseError("D5: a suppressed cell equals a staff-adjusted group-by of published roster_facts")
-    return {"n_people": str(round_to_5(cell.n_people)), "share": cell.share, "suppressed": "no"}
+    count = cell.n_people if exact else round_to_5(cell.n_people)
+    return {"n_people": str(count), "share": cell.share, "suppressed": "no"}
 
 
 def _assert_no_suppressed_staff_rows(rows: Sequence[dict[str, str]]) -> None:
@@ -1141,7 +1213,9 @@ def _assert_no_suppressed_staff_rows(rows: Sequence[dict[str, str]]) -> None:
             raise ReleaseError("D5: a suppressed cell equals a staff-adjusted group-by of published roster_facts")
 
 
-def _entrant_tables(population: _Population, k: int) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+def _entrant_tables(
+    population: _Population, k: int, *, exact: bool = False
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     """First-timers and entry generation. Edition size is not written.
 
     Edition size repeats a count of ``roster_facts`` (staff included), so the
@@ -1157,6 +1231,11 @@ def _entrant_tables(population: _Population, k: int) -> tuple[list[dict[str, str
     counted once per programme they entered (a non-staff edition), in that
     one field-entry bin. First-timers partition the same people by the first
     non-staff year of that programme.
+
+    ``exact`` (the roster facts are an open file; see the rule above
+    ``_open_file_names``): every cell is written, also one under ``k``, with
+    its exact count, the plain percent of the programme's entrants as its
+    share, and ``suppressed`` = no.
     """
     first_people: dict[tuple[str, str], set[str]] = defaultdict(set)
     gen_people: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -1190,12 +1269,12 @@ def _entrant_tables(population: _Population, k: int) -> tuple[list[dict[str, str
     gen_cells = {
         (programme, generation): Cell(n_people=len(people)) for (programme, generation), people in gen_people.items()
     }
-    _staff_shares(first_cells, 1)
-    _staff_shares(gen_cells, 0)
-    edition_rows = _measure_rows(first_cells, k)
+    _staff_shares(first_cells, 1, exact=exact)
+    _staff_shares(gen_cells, 0, exact=exact)
+    edition_rows = _measure_rows(first_cells, k, exact=exact)
     gen_rows = []
     for (programme, generation), cell in sorted(gen_cells.items()):
-        written = _staff_row(cell, k)
+        written = _staff_row(cell, k, exact=exact)
         if written is None:
             continue
         gen_rows.append({"programme": programme, "generation": generation, **written})
@@ -1203,11 +1282,11 @@ def _entrant_tables(population: _Population, k: int) -> tuple[list[dict[str, str
     return edition_rows, gen_rows
 
 
-def _measure_rows(first_cells: dict[tuple, Cell], k: int) -> list[dict[str, str]]:
+def _measure_rows(first_cells: dict[tuple, Cell], k: int, *, exact: bool = False) -> list[dict[str, str]]:
     """``first_timers`` only. ``edition_size`` is skipped: it repeats ``roster_facts``."""
     rows = []
     for (_measure, programme, year), cell in sorted(first_cells.items(), key=lambda item: (item[0][1], item[0][2])):
-        written = _staff_row(cell, k)
+        written = _staff_row(cell, k, exact=exact)
         if written is None:
             continue
         rows.append({"programme": programme, "year": year, "measure": "first_timers", **written})
@@ -1534,6 +1613,7 @@ ROSTER_NAME_FIELDS = ["gy_id", "name_ko", "name_en", "aliases"]
 def _request_roster_names(population: _Population) -> list[dict[str, str]]:
     """Published people only: ``gy_id`` and the names. No pseudonym column.
 
+    The file goes to ``request/``, or to ``open/`` with ``[release] open_roster``.
     ``HIDDEN_BY_REQUEST`` is skipped. Those people are already outside
     ``population.published``; the status test is the second gate. This table
     is not passed to ``restricted_leaks``, which treats a ``gy_id`` and a
@@ -1751,6 +1831,10 @@ _OPEN_OWN_VALUE_COLUMNS = {
     "programme_verdicts.csv": frozenset(set(VERDICT_FIELDS) - {"code", "name_ko", "name_en"}),
     "editions.csv": frozenset({"partial", "declared_size", "collected_first", "collected_last"}),
     "programme_overlap.csv": frozenset({"programme_a", "programme_b"}),
+    # The roster files, scanned when they are open files ([release] open_roster): an id, a
+    # date and a 0/1 flag. Their names are in the name columns the scan already allows.
+    "roster_facts.csv": frozenset({"gy_id", "collected_at", "staff"}),
+    "roster_names.csv": frozenset({"gy_id"}),
 }
 
 
@@ -1764,6 +1848,10 @@ def _open_cv_leaks(
     An institution name that happens to equal an artwork title is not a CV
     row. The columns that may hold such a string are the venue name and the
     programme's own name and F2 sentence.
+
+    ``roster_urls`` are the URLs that are roster sources: the programme
+    pages, and with an open roster each roster row's own ``source_url``. A
+    CV URL that is also one of them is that roster source, not a CV row.
     """
     allowed_name_columns = {"name", "aliases", "name_ko", "name_en", "operators", "access_mode", "access_mode_en", "rules", "city"}
     reasons = []
@@ -1844,6 +1932,8 @@ def open_person_level_leaks(
     texts: Mapping[str, str],
     *,
     id_prefix: str = "GY",
+    open_roster: bool = False,
+    ledger_ids: frozenset[str] | set[str] = frozenset(),
 ) -> list[str]:
     """REL-GEO. Reasons an open file is person-level. Empty means clear.
 
@@ -1852,17 +1942,34 @@ def open_person_level_leaks(
     columns on ``programmes.csv``. ``texts`` maps an open file name to its
     full text (CSV files included). A ``GY-000000`` style id, with ``GY`` or
     the archive's own prefix, is a hit anywhere in it.
+
+    ``open_roster`` (the roster layer is deposited): the two files of
+    ``ROSTER_FILES``, and only they, may have the columns ``gy_id``,
+    ``name_ko`` and ``name_en`` and may contain person ids. Every other open
+    file is checked as above. A ``pseudonym`` or ``ledger_id`` column stays a
+    hit in the roster files too, and no open file, the roster files included,
+    may contain a pseudonym token or a ``LED-`` ledger id: a pseudonym beside
+    a ``gy_id`` or a name would undo the code of the request files.
     """
     reasons = []
     for filename, columns in tables.items():
         allowed = _PROGRAMME_NAME_COLUMNS.get(filename, frozenset())
+        if open_roster and filename in ROSTER_FILES:
+            allowed = _ROSTER_PERSON_COLUMNS
         bad = sorted((set(columns) & PERSON_LEVEL_COLUMNS) - allowed)
         if bad:
             reasons.append(f"open/{filename} has person-level columns {bad}")
     person_id = _person_id_re(id_prefix)
     for filename, text in texts.items():
-        if person_id.search(text):
+        if person_id.search(text) and not (open_roster and filename in ROSTER_FILES):
             reasons.append(f"open/{filename} contains a person id")
+        # In both modes: the code of the request files and the register's internal id belong in
+        # no deposited file. ``ledger_ids`` are the archive's own ids as exact tokens, because not
+        # every ledger id has the ``LED-`` shape the pattern knows.
+        if PSEUDONYM_TOKEN_RE.search(text):
+            reasons.append(f"open/{filename} contains a pseudonym")
+        if LEDGER_ID_TOKEN_RE.search(text) or (ledger_ids and ledger_ids & set(_ID_TOKEN_RE.findall(text))):
+            reasons.append(f"open/{filename} contains a ledger id")
     return reasons
 
 
@@ -2406,13 +2513,122 @@ def _datasheet(
         if "judgements" in stats
         else ""
     )
+    # The passages that depend on where the roster layer is ([release] open_roster). Each
+    # pair states the mode that was built; the first of a pair is the request-only roster.
+    open_roster = settings.open_roster
+    site_name = host or "the public site"
+    short = _open_licence(settings).short
+    if open_roster:
+        roster_clause = " who was on the roster of each edition\nand under which name,"
+        record_paragraphs = f"""This folder is the open record, licensed {short} (`{licence}`). It holds
+programme and institution tables, the roster files and aggregate tables.
+The roster files are `roster_facts.csv` (who was on which programme roster,
+with the source) and `roster_names.csv` (the names). Their rows are
+person-level. They repeat what the programmes announced and what {site_name}
+shows with names.
+
+The career rows under {code} (`people.csv` and `activities.csv`) are not
+deposited. They hold CV-derived rows, and they combine many published facts
+into career profiles of living people.
+Researchers ask for them at {request}. The author reviews each request and
+provides the files under the agreement in `DUA.md`."""
+        roster_carrier = "`roster_facts.csv`\nin this record carries"
+        roster_where = "open"
+        editions_count = "the exact number of people on its roster"
+        overlap_note = " The counts are exact."
+        counts_paragraph = f"""Four tables count rows of `roster_facts.csv`: `editions.csv`,
+`programme_overlap.csv`, `edition_year.csv` and `entry_generation.csv`. Their
+counts are exact and every cell is written. Anyone can recompute them from
+`roster_facts.csv` in this record, and a rounded or withheld cell would
+contradict that file. A share in `edition_year.csv` and `entry_generation.csv`
+is the whole percent of the programme's entrants. `declared_size` in
+`editions.csv` is the organiser's own published number and is exact.
+The other tables count CV rows or people's records, which are not deposited:
+`activity_kind_year.csv`, `venue_country_period.csv`, `record_depth.csv` and
+`institutions.csv`. Their counts are rounded to the nearest 5. In the CV and
+record-depth tables a cell under {settings.k} people is the token `suppressed`,
+never 0. A share there is a whole percent computed from the rounded counts, so
+it does not reveal an exact total, and a group that is at least 90% one value
+is `>=90` instead of an exact share. `institutions.csv` lists the institutions
+that the records of at least {settings.k} people name.
+The totals above and the counts in `stats.json` (register totals and
+the author's judgement counts) are exact."""
+        request_heading = "How to request the career files"
+        request_scope = (
+            " The files provided on request are `people.csv` and\n`activities.csv`; the roster files are in this record."
+        )
+        withdrawal_paragraph = f"""Corrections and withdrawals go to {request}. When a person asks
+for withdrawal, {site_name} takes the name and the records down, the person's
+rows are left out of the next version of this record, and the author asks the
+repository to withdraw the earlier versions. Copies that were already
+downloaded cannot be recalled. The `gy_id` is not reused."""
+        composition_paragraph = f"""The open record has programme and institution tables, the two roster files
+and aggregate tables. `roster_facts.csv` and `roster_names.csv` carry `gy_id`,
+and `roster_names.csv` carries the names. The open record does not contain CV
+rows, the codes of the request files, or any CV-derived row about one person.
+The request files are `people.csv` and `activities.csv`; they carry no names
+and no `gy_id`. CV rows that
+rule K1 places outside the activity list (education, employment, teaching, press,
+scholarship and service) are not in the request activity file.{weight_composition}"""
+        recount_sentence = (
+            "The roster rows are in\nthis record, so the first-timer and entry-generation tables carry exact"
+            "\ncounts and no suppressed cell."
+        )
+        maintenance_tail = (
+            "Published versions are not rewritten. An earlier version is withdrawn only"
+            "\nwhen a person asks for withdrawal (see above)."
+        )
+    else:
+        roster_clause = ""
+        record_paragraphs = f"""This folder is the open record, licensed {short} (`{licence}`). It holds
+programme and institution tables and disclosure-controlled aggregate tables.
+It has no person-level rows.
+
+The roster facts (who was on which programme roster, with the source), the
+names, and the career rows under {code} are not deposited.
+Researchers ask for them at {request}. The author reviews each request and
+provides the files under the agreement in `DUA.md`."""
+        roster_carrier = "The request\nfiles carry"
+        roster_where = "request"
+        editions_count = "the people on its roster rounded to 5"
+        overlap_note = ""
+        counts_paragraph = f"""Cells under {settings.k} people in the CV and record-depth tables are the
+token `suppressed`, never 0. Counts of people in the tables are rounded to the
+nearest 5. The totals above and the counts in `stats.json` (register totals and
+the author's judgement counts) are exact.
+A share is a whole percent computed from the rounded counts, so it does not
+reveal an exact total.
+A group that is at least 90% one value is `>=90` instead of an exact share.
+First-timers and entry generation do not use that token: a cell under
+{settings.k} is left out, and a larger cell is a rounded integer.
+`programme_overlap.csv` follows the same rule: a pair under {settings.k} is left out.
+In `editions.csv` an edition with fewer than {settings.k} people keeps its row,
+and its `n_people` is `suppressed`. `declared_size` in that file is the
+organiser's own published number and is exact."""
+        request_heading = "How to request the person-level files"
+        request_scope = ""
+        withdrawal_paragraph = f"""Corrections and withdrawals go to {request}. A person who is
+hidden by request is removed from the next release. The `gy_id` is not
+reused. An earlier Zenodo version cannot be edited in place, which is why
+no person-level file is deposited."""
+        composition_paragraph = f"""The open record has programme, institution and aggregate tables only. It
+does not contain roster rows, names, `gy_id` values or CV rows. In the
+request files, `people.csv` and `activities.csv` carry no names and no
+`gy_id`. `roster_facts.csv` and `roster_names.csv` carry `gy_id`. CV rows that
+rule K1 places outside the activity list (education, employment, teaching, press,
+scholarship and service) are not in the request activity file.{weight_composition}"""
+        recount_sentence = (
+            f"The roster is public on\n{host}, so in the first-timer and entry-generation tables a suppressed cell"
+            "\nthat anyone could recount from the roster also stops the build."
+        )
+        maintenance_tail = "Published versions are not rewritten."
     return f"""# Giye dataset {version}
 
 ## What this is
 
 This deposit holds the open tables of a register of the people who took part
 in Korean media art programmes.
-It describes the admitted programmes, the institutions that the records of
+It describes the admitted programmes,{roster_clause} the institutions that the records of
 at least {settings.k} people name, and — in aggregate — when people entered
 the field and what kinds of activity were published about them. It is for
 description and reuse. It does not rank people, recommend anyone, or decide
@@ -2424,14 +2640,7 @@ it a frame), `gy_id` is a person's permanent identifier, `pseudonym` is the
 code that changes with each release, and `operators` are a programme's
 organisers.
 
-This folder is the open record, licensed {_open_licence(settings).short} (`{licence}`). It holds
-programme and institution tables and disclosure-controlled aggregate tables.
-It has no person-level rows.
-
-The roster facts (who was on which programme roster, with the source), the
-names, and the career rows under {code} are not deposited.
-Researchers ask for them at {request}. The author reviews each request and
-provides the files under the agreement in `DUA.md`.
+{record_paragraphs}
 
 People in this version: {people}. Editions: {stats["editions"]}. Rows of `programmes.csv`: {stats["programmes"]}.
 A programme has more than one row when a strand of it is judged separately or when it lists
@@ -2450,8 +2659,7 @@ person has. The roster is the population. A CV adds detail. It does not
 admit anyone.
 
 The roster itself is published on {host}, person by person. The entry of a
-person hidden by request keeps its identifier and shows no name. The request
-files carry the same roster as rows, with the per-person source URL and
+person hidden by request keeps its identifier and shows no name. {roster_carrier} the same roster as rows, with the per-person source URL and
 collection date.
 
 ## How it was collected
@@ -2475,11 +2683,11 @@ without a source URL and a collection date is not published.
 | `record_depth.csv` | open | How full each published person's record is. |
 | `institutions.csv` | open | Venues and funders that the records of at least {settings.k} people name, on any recorded line (education and employment lines included). The count is rounded to 5. |
 | `programme_verdicts.csv` | open | One programme of the registry, admitted or not: names, the recorded decision, the date of the judgement, and the recorded reason against each of the five criteria (F1–F5), with an English translation where the registry holds one. |
-| `editions.csv` | open | One roster edition (a programme and a year): the people on its roster rounded to 5, whether the registry marks the roster as partial, the size the organiser announced with the page that states it, and the first and last collection dates. |
-| `programme_overlap.csv` | open | Two admitted programmes and the people who entered both (staff rows are not counted). The row with the same programme twice is that programme's own entrants. |
+| `editions.csv` | open | One roster edition (a programme and a year): {editions_count}, whether the registry marks the roster as partial, the size the organiser announced with the page that states it, and the first and last collection dates. |
+| `programme_overlap.csv` | open | Two admitted programmes and the people who entered both (staff rows are not counted). The row with the same programme twice is that programme's own entrants.{overlap_note} |
 | `stats.json` | open | Headline counts for a paper. |
-| `roster_facts.csv` | request | One published person in one admitted roster edition: `gy_id`, programme, year, source URL, collection date, and `staff` (whether the person's role in that edition was a staff role). |
-| `roster_names.csv` | request | `gy_id`, Korean name, English name, aliases. |
+| `roster_facts.csv` | {roster_where} | One published person in one admitted roster edition: `gy_id`, programme, year, source URL, collection date, and `staff` (whether the person's role in that edition was a staff role). |
+| `roster_names.csv` | {roster_where} | `gy_id`, Korean name, English name, aliases. |
 | `people.csv` | request | One person under {code}. No name and no `gy_id`.{weight_cell} |
 | `activities.csv` | request | Activity rows (CV rows and roster appearances) under the same code. No title and no source URL. |
 
@@ -2489,25 +2697,13 @@ both sets. `MANIFEST.json` gives the sha256 and row count of every file in
 `open/` and `request/`, the rule ids, `k`, the git commit of the register's
 source files, and the version and commit of the software that built the files.{_rule_documents_sentence(rule_documents)}
 
-Cells under {settings.k} people in the CV and record-depth tables are the
-token `suppressed`, never 0. Counts of people in the tables are rounded to the
-nearest 5. The totals above and the counts in `stats.json` (register totals and
-the author's judgement counts) are exact.
-A share is a whole percent computed from the rounded counts, so it does not
-reveal an exact total.
-A group that is at least 90% one value is `>=90` instead of an exact share.
-First-timers and entry generation do not use that token: a cell under
-{settings.k} is left out, and a larger cell is a rounded integer.
-`programme_overlap.csv` follows the same rule: a pair under {settings.k} is left out.
-In `editions.csv` an edition with fewer than {settings.k} people keeps its row,
-and its `n_people` is `suppressed`. `declared_size` in that file is the
-organiser's own published number and is exact.
+{counts_paragraph}
 A CV row that the register marks as not publishable is in no open table and
 not in `request/activities.csv`. A row without that mark is kept in both.
 
 ## Rights, licence and credits
 
-{RIGHTS_SCOPE} {RIGHTS_REST}{request_page}.{_own_paragraph(settings.licence_note)}
+{RIGHTS_SCOPE} {_rights_rest(settings)}{request_page}.{_own_paragraph(settings.licence_note)}
 
 ## How to cite
 
@@ -2519,9 +2715,9 @@ its own licence (AGPL-3.0-only), which does not cover the data.
 `CITATION.cff` is the same citation in Citation File Format.{_doi_note(settings)} To cite the pipeline, use the software
 repository at {settings.repository_url}.
 
-## How to request the person-level files
+## {request_heading}
 
-Read `DUA.md` before you ask. The author reviews each request and sends the
+Read `DUA.md` before you ask.{request_scope} The author reviews each request and sends the
 files to the recipient directly. There is no automatic approval and no
 embargo. Use is for research. {commercial_sentence}
 
@@ -2530,10 +2726,7 @@ country, the research question, and that you have read the agreement.
 
 ## How to ask for a correction or a withdrawal
 
-Corrections and withdrawals go to {request}. A person who is
-hidden by request is removed from the next release. The `gy_id` is not
-reused. An earlier Zenodo version cannot be edited in place, which is why
-no person-level file is deposited.
+{withdrawal_paragraph}
 
 ## Further detail
 
@@ -2548,12 +2741,7 @@ about the Korean media art field. It was not collected to train a model.
 
 ### Composition
 
-The open record has programme, institution and aggregate tables only. It
-does not contain roster rows, names, `gy_id` values or CV rows. In the
-request files, `people.csv` and `activities.csv` carry no names and no
-`gy_id`. `roster_facts.csv` and `roster_names.csv` carry `gy_id`. CV rows that
-rule K1 places outside the activity list (education, employment, teaching, press,
-scholarship and service) are not in the request activity file.{weight_composition}
+{composition_paragraph}
 
 ### Preprocessing
 
@@ -2566,13 +2754,11 @@ those rows in its `staff` column.
 
 A quantile is not published. If a suppressed cell in the CV or record-depth
 tables could be recovered by subtraction, further cells are suppressed until
-it cannot. If it still can, the build stops. The roster is public on
-{host}, so in the first-timer and entry-generation tables a suppressed cell
-that anyone could recount from the roster also stops the build.
+it cannot. If it still can, the build stops. {recount_sentence}
 
 ### Distribution
 
-The open record is {_open_licence(settings).short}. The request files are not deposited and
+The open record is {short}. The request files are not deposited and
 not redistributed. The author provides them to one recipient under
 `DUA.md`. The pseudonym key is in neither set.{_own_paragraph(settings.custody)}
 
@@ -2582,7 +2768,7 @@ Version (git commit) of the register's source files recorded on this build: `{le
 
 An edition is collected when the programme publishes it. The maintainer
 rebuilds with `giye release`. A new version is published as a new version of
-this record. Published versions are not rewritten.
+this record. {maintenance_tail}
 """
 
 
@@ -2707,9 +2893,61 @@ def _verdict_codebook_rows() -> list[tuple[str, str, str, str, str]]:
     return rows
 
 
-def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
+def _codebook_rows(ipw: bool, open_roster: bool = False) -> list[tuple[str, str, str, str, str]]:
+    """Every column of every CSV the build writes, for the mode that was built.
+
+    ``open_roster`` moves the two roster files to ``open/`` and defines the
+    count columns of the four roster-derived tables as exact (the rule above
+    ``_open_file_names``). The other definitions are the same in both modes.
+    """
     regions = _region_values()
     kinds = _kind_values()
+    facts = "open/roster_facts.csv" if open_roster else "request/roster_facts.csv"
+    names = "open/roster_names.csv" if open_roster else "request/roster_names.csv"
+    if open_roster:
+        recount = (
+            "Exact because the count can be recomputed from open/roster_facts.csv (the rows with staff 0), "
+            "so a rounded or omitted cell would contradict that file."
+        )
+        first_n = ("REL-GEO", f"Exact count of people. Every cell with at least one person is written, also a cell under k. {recount}")
+        first_share = ("REL-GEO", "Integer percent of the programme's entrants, from the exact counts. Never a bound and never suppressed.")
+        first_flag = ("REL-GEO", "Always no: every cell is written with its exact count.")
+        gen_n = ("REL-GEO", f"Distinct people, exact. Every cell with at least one person is written, also a cell under k. {recount}")
+        gen_share = ("REL-GEO", "Integer percent of that programme's entrants, from the exact counts. Never a bound and never suppressed.")
+        gen_flag = ("REL-GEO", "Always no. Same rule as edition_year.csv.")
+        edition_n = (
+            "REL-GEO",
+            (
+                "Distinct published people on the roster of that edition, in any role (staff rows are counted). Exact, never "
+                "rounded and never suppressed: it is the number of distinct gy_id values of that programme and year in "
+                "open/roster_facts.csv, so a rounded or suppressed cell would contradict that file."
+            ),
+        )
+        overlap_n = (
+            "R1, REL-GEO",
+            (
+                "Distinct published people with a non-staff roster row in both programmes, exact. Staff rows (the role test "
+                f"of R1) are not counted. Every pair that shares at least one person is written. {recount} Not additive: a "
+                "person in three programmes is in three pairs, and the rows of a programme do not sum to its own count."
+            ),
+        )
+        name_ko = "Korean name as recorded."
+    else:
+        first_n = ("D4, D5", "Rounded to 5. A cell under k is omitted, so this is never suppressed and never 0.")
+        first_share = ("D3, D4", f"Integer percent of the programme's entrants, including omitted cells, or >=90. {_SHARE_FROM_ROUNDED} Never suppressed.")
+        first_flag = ("D5", "no. A suppressed staff-adjusted cell would equal a roster_facts group-by, which fails the build.")
+        gen_n = ("D4, D5", "Distinct people, rounded to 5. A cell under k is omitted.")
+        gen_share = ("D3, D4", f"Integer percent of that programme's entrants, including omitted cells, or >=90. {_SHARE_FROM_ROUNDED} Never suppressed.")
+        gen_flag = ("D5", "no. Same staff-adjusted rule as edition_year.csv.")
+        edition_n = (
+            "D1, D4",
+            "Distinct published people on the roster of that edition, in any role (staff rows are counted), rounded to 5. The token suppressed when the count is under k; the row is kept because its other columns describe the edition.",
+        )
+        overlap_n = (
+            "R1, D1, D4",
+            "Distinct published people with a non-staff roster row in both programmes, rounded to 5. Staff rows (the role test of R1) are not counted. A pair under k is omitted, so this is never suppressed and never 0. Not additive: a person in three programmes is in three pairs, and the rows of a programme do not sum to its own count.",
+        )
+        name_ko = "Korean name as recorded. Names are never in the open record."
     rows = [
         ("open/programmes.csv", "code", "string", "frame code", "Admitted frames only. Excluded, planned and no_public_roster are absent here; programme_verdicts.csv lists every programme."),
         ("open/programmes.csv", "name_ko", "string", "frames.yml", "Programme name as recorded."),
@@ -2732,14 +2970,14 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/edition_year.csv", "programme", "string", "F1–F5", "Registry code."),
         ("open/edition_year.csv", "year", "string", "R1", "Edition year, or undated."),
         ("open/edition_year.csv", "measure", "string", "D1", "first_timers only (first non-staff year in that programme). edition_size is not written."),
-        ("open/edition_year.csv", "n_people", "string", "D4, D5", "Rounded to 5. A cell under k is omitted, so this is never suppressed and never 0."),
-        ("open/edition_year.csv", "share", "string", "D3, D4", f"Integer percent of the programme's entrants, including omitted cells, or >=90. {_SHARE_FROM_ROUNDED} Never suppressed."),
-        ("open/edition_year.csv", "suppressed", "string", "D5", "no. A suppressed staff-adjusted cell would equal a roster_facts group-by, which fails the build."),
+        ("open/edition_year.csv", "n_people", "string", *first_n),
+        ("open/edition_year.csv", "share", "string", *first_share),
+        ("open/edition_year.csv", "suppressed", "string", *first_flag),
         ("open/entry_generation.csv", "programme", "string", "F1–F5", "A programme the person entered (non-staff edition)."),
         ("open/entry_generation.csv", "generation", "string", "R2", "GEN-<year> or GEN-UNDATED. Five-year bins anchored at 2000, from the field entry year."),
-        ("open/entry_generation.csv", "n_people", "string", "D4, D5", "Distinct people, rounded to 5. A cell under k is omitted."),
-        ("open/entry_generation.csv", "share", "string", "D3, D4", f"Integer percent of that programme's entrants, including omitted cells, or >=90. {_SHARE_FROM_ROUNDED} Never suppressed."),
-        ("open/entry_generation.csv", "suppressed", "string", "D5", "no. Same staff-adjusted rule as edition_year.csv."),
+        ("open/entry_generation.csv", "n_people", "string", *gen_n),
+        ("open/entry_generation.csv", "share", "string", *gen_share),
+        ("open/entry_generation.csv", "suppressed", "string", *gen_flag),
         ("open/activity_kind_year.csv", "activity_kind", "string", "K1", f"Kind of a CV-origin activity row, or unresolved (the row has no kind). Values: {kinds}. publishable no is dropped. A missing publishable is kept, as in request/activities.csv."),
         ("open/activity_kind_year.csv", "year", "string", "K1", "Year of the CV row, or undated."),
         ("open/activity_kind_year.csv", "n_people", "string", "D1, D4", "Distinct people with such a row. The cell is suppressed when this is under k, even if n_rows is large."),
@@ -2769,7 +3007,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         *_verdict_codebook_rows(),
         ("open/editions.csv", "programme", "string", "F1–F5", "Registry code of the programme."),
         ("open/editions.csv", "year", "string", "R1", "Edition year from the membership code, or undated for the roster rows of a programme whose code carries no year. One row per programme and year that has at least one published person on its roster."),
-        ("open/editions.csv", "n_people", "string", "D1, D4", "Distinct published people on the roster of that edition, in any role (staff rows are counted), rounded to 5. The token suppressed when the count is under k; the row is kept because its other columns describe the edition."),
+        ("open/editions.csv", "n_people", "string", *edition_n),
         ("open/editions.csv", "partial", "string", "F4", "yes when the registry marks the roster of that edition as partial: it was collected from a source that names only some of the participants. Otherwise no."),
         ("open/editions.csv", "declared_size", "string", "F4", "The number the organiser announced for that edition, exact, as the registry records it. It may count teams or works rather than people. Empty when the registry records none."),
         ("open/editions.csv", "declared_size_source", "string", "F4", "The page that states declared_size. Empty when there is none."),
@@ -2777,18 +3015,18 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/editions.csv", "collected_last", "string", "published_ids", "Latest collection date (YYYY-MM-DD) among that edition's roster rows. Empty when no row has a date in that form."),
         ("open/programme_overlap.csv", "programme_a", "string", "F1–F5", "Registry code of an admitted programme. Each pair is written once, with programme_a before or equal to programme_b in code order."),
         ("open/programme_overlap.csv", "programme_b", "string", "F1–F5", "Registry code of an admitted programme. On a row where it equals programme_a, n_people is that programme's own entrants."),
-        ("open/programme_overlap.csv", "n_people", "string", "R1, D1, D4", "Distinct published people with a non-staff roster row in both programmes, rounded to 5. Staff rows (the role test of R1) are not counted. A pair under k is omitted, so this is never suppressed and never 0. Not additive: a person in three programmes is in three pairs, and the rows of a programme do not sum to its own count."),
-        ("request/roster_facts.csv", "gy_id", "string", "published id", "The person's permanent id, as on the site. Absent from people.csv and activities.csv."),
-        ("request/roster_facts.csv", "frame_code", "string", "roster edition", "Membership code, usually PROGRAMME-YYYY."),
-        ("request/roster_facts.csv", "programme", "string", "F1–F5", "Registry code of an admitted frame (included or adjacent)."),
-        ("request/roster_facts.csv", "year", "string", "R1", "Edition year from the membership code. Empty when the code has none."),
-        ("request/roster_facts.csv", "source_url", "string", "published_ids", "The membership row's http(s) source, else the frame page."),
-        ("request/roster_facts.csv", "collected_at", "string", "published_ids", "The membership row's collection date, else the person's."),
-        ("request/roster_facts.csv", "staff", "string", "R1", "1 when the person's role on that edition is a staff role, such as organiser, curator, juror, mentor or adviser (the role test of R1), else 0. The open entry tables count the first non-staff year, so they are rebuilt from the rows with 0."),
-        ("request/roster_names.csv", "gy_id", "string", "published id", "The id on roster_facts.csv. One row per published person. Hidden people are absent."),
-        ("request/roster_names.csv", "name_ko", "string", "artists.csv", "Korean name as recorded. Names are never in the open record."),
-        ("request/roster_names.csv", "name_en", "string", "artists.csv", "English name as recorded."),
-        ("request/roster_names.csv", "aliases", "string", "artists.csv", "Pipe-separated aliases. No pseudonym column."),
+        ("open/programme_overlap.csv", "n_people", "string", *overlap_n),
+        (facts, "gy_id", "string", "published id", "The person's permanent id, as on the site. Absent from people.csv and activities.csv."),
+        (facts, "frame_code", "string", "roster edition", "Membership code, usually PROGRAMME-YYYY."),
+        (facts, "programme", "string", "F1–F5", "Registry code of an admitted frame (included or adjacent)."),
+        (facts, "year", "string", "R1", "Edition year from the membership code. Empty when the code has none."),
+        (facts, "source_url", "string", "published_ids", "The membership row's http(s) source, else the frame page."),
+        (facts, "collected_at", "string", "published_ids", "The membership row's collection date, else the person's."),
+        (facts, "staff", "string", "R1", "1 when the person's role on that edition is a staff role, such as organiser, curator, juror, mentor or adviser (the role test of R1), else 0. The open entry tables count the first non-staff year, so they are rebuilt from the rows with 0."),
+        (names, "gy_id", "string", "published id", "The id on roster_facts.csv. One row per published person. Hidden people are absent."),
+        (names, "name_ko", "string", "artists.csv", name_ko),
+        (names, "name_en", "string", "artists.csv", "English name as recorded."),
+        (names, "aliases", "string", "artists.csv", "Pipe-separated aliases. No pseudonym column."),
         ("request/people.csv", "pseudonym", "string", "release.pseudonym", "ps plus 32 hex characters. Random per release, or HMAC-SHA256 of the ledger id when stable_hmac."),
         ("request/people.csv", "entry_year", "string", "R1", "Earliest non-staff roster year. Empty when none is dated. No name, no gy_id."),
         ("request/people.csv", "entry_generation", "string", "R2", "GEN-<year> or GEN-UNDATED."),
@@ -2909,14 +3147,26 @@ def _codebook_text(
     ipw: bool,
     ipw_method: str = "",
     rules_pointer: str = "",
+    open_roster: bool = False,
 ) -> str:
+    # With an open roster the edition cell is an exact number, so it leaves this sentence.
+    string_cells = (
+        [
+            "Types are the types of the cells. A count cell is a string because a CV",
+            "or record-depth cell may be `suppressed` or `>=90` rather than a number.",
+        ]
+        if open_roster
+        else [
+            "Types are the types of the cells. A count cell is a string because a CV,",
+            "record-depth or edition cell may be `suppressed` or `>=90` rather than a number.",
+        ]
+    )
     lines = [
         "# Codebook",
         "",
         preamble.rstrip(),
         "",
-        "Types are the types of the cells. A count cell is a string because a CV,",
-        "record-depth or edition cell may be `suppressed` or `>=90` rather than a number.",
+        *string_cells,
         rules_pointer or _rules_pointer(),
         "",
         "The register marks some CV rows as not publishable. Such a row is in neither",
@@ -2942,19 +3192,20 @@ def _codebook_text(
     return "\n".join(lines)
 
 
-def _codebook(ipw: bool, ipw_method: str = "", rules_pointer: str = "") -> str:
+def _codebook(ipw: bool, ipw_method: str = "", rules_pointer: str = "", *, open_roster: bool = False) -> str:
     return _codebook_text(
-        _codebook_rows(ipw),
+        _codebook_rows(ipw, open_roster),
         "Every column written by `giye release`. Files under `open/` are the deposit. "
         "Files under `request/` are not deposited; the author provides them on request.",
         ipw=ipw,
         ipw_method=ipw_method,
         rules_pointer=rules_pointer,
+        open_roster=open_roster,
     )
 
 
-def _request_codebook(ipw: bool, ipw_method: str = "", rules_pointer: str = "") -> str:
-    rows = [row for row in _codebook_rows(ipw) if row[0].startswith("request/")]
+def _request_codebook(ipw: bool, ipw_method: str = "", rules_pointer: str = "", *, open_roster: bool = False) -> str:
+    rows = [row for row in _codebook_rows(ipw, open_roster) if row[0].startswith("request/")]
     return _codebook_text(
         rows,
         "Column definitions for the open record are in that record's `CODEBOOK.md`. "
@@ -2962,6 +3213,7 @@ def _request_codebook(ipw: bool, ipw_method: str = "", rules_pointer: str = "") 
         ipw=ipw,
         ipw_method=ipw_method,
         rules_pointer=rules_pointer,
+        open_roster=open_roster,
     )
 
 
@@ -2974,20 +3226,59 @@ def _dua(settings: ReleaseSettings) -> str:
         if commercial
         else "Commercial use is not allowed."
     )
-    return f"""# Data-use agreement
-
-This agreement covers the request files (`request/`): `roster_facts.csv`,
+    # What the agreement covers follows [release] open_roster. With an open roster the two
+    # roster files are in the deposit, so the agreement covers people.csv and activities.csv
+    # only, clause 2 names the open roster files as something the codes must not be linked
+    # to, and the sentence that allowed linking the names file to an authority file leaves
+    # clause 3: that file is open and needs no permission from this agreement.
+    if settings.open_roster:
+        covered = """This agreement covers the request files (`request/`): `people.csv` and
+`activities.csv`. They are not deposited. A requester reads this agreement
+before asking. It becomes binding when the author accepts the request and the
+recipient receives the files."""
+        open_record = (
+            f"The open record is the Zenodo deposit. It is licensed {_open_licence(settings).short}. "
+            "The roster files (`roster_facts.csv` and `roster_names.csv`) are part of the open record, "
+            "and this agreement does not cover them."
+        )
+        no_reidentification = (
+            "You will not try to find out who a pseudonym in `people.csv` or `activities.csv` is, and you will not "
+            "link the codes of `people.csv` or `activities.csv` to a `gy_id`, to a name or to rows of the open "
+            "roster files (`roster_facts.csv` and `roster_names.csv`)."
+        )
+        names_linkage = ""
+        why = f"""The request files hold career profiles of living people under a code, assembled from many
+published facts. That is why they are not deposited and are provided under this agreement.
+The roster files repeat what the programmes announced and what {host or "the public site"} shows with names,
+so they are in the open record. No participants were recruited and nobody was contacted. The information was published by programmes, by the people themselves or, for some CVs, by a gallery or institution that presents them."""
+    else:
+        covered = """This agreement covers the request files (`request/`): `roster_facts.csv`,
 `roster_names.csv`, `people.csv` and `activities.csv`. They are not
 deposited. A requester reads this agreement before asking. It becomes binding
-when the author accepts the request and the recipient receives the files.
+when the author accepts the request and the recipient receives the files."""
+        open_record = f"The open record is the Zenodo deposit. It is licensed {_open_licence(settings).short}."
+        no_reidentification = (
+            "You will not try to find out who a pseudonym in `people.csv` or `activities.csv` is, and you will not "
+            "try to link those rows back to a person or to a `gy_id`."
+        )
+        names_linkage = (
+            " Linking the names in `roster_names.csv` to an authority file or to Wikidata is allowed when the "
+            "accepted request names that linkage."
+        )
+        why = """The request files contain names and career profiles of living people, assembled from many
+published facts. That is why they are not deposited. No participants were recruited and
+nobody was contacted. The information was published by programmes, by the people themselves or, for some CVs, by a gallery or institution that presents them."""
+    return f"""# Data-use agreement
 
-The open record is the Zenodo deposit. It is licensed {_open_licence(settings).short}.
+{covered}
+
+{open_record}
 
 By receiving the request files you agree:
 
 1. Research use. You will use the files for the research you named in the request, and for work that reports that research.
-2. No re-identification. You will not try to find out who a pseudonym in `people.csv` or `activities.csv` is, and you will not try to link those rows back to a person or to a `gy_id`.
-3. No linkage to identify people. You will not join these files to another dataset in order to identify a person. Linking the names in `roster_names.csv` to an authority file or to Wikidata is allowed when the accepted request names that linkage. Joining to the open institution list on `venue_id` or `funder_id`, and to the open programme list on a programme code, is the use those columns were built for and is not identification of a person.
+2. No re-identification. {no_reidentification}
+3. No linkage to identify people. You will not join these files to another dataset in order to identify a person.{names_linkage} Joining to the open institution list on `venue_id` or `funder_id`, and to the open programme list on a programme code, is the use those columns were built for and is not identification of a person.
 4. No redistribution. You will not publish the files, share them, or deposit them. You may publish aggregates that themselves satisfy the disclosure rules in the codebook (k = {settings.k}, no cell under k, counts rounded to 5).
 5. Citation. You will cite the dataset in the form given in `CITATION.cff` of the open record, and the data paper that describes it.
 6. Deletion on request. If the provider asks you to delete the files, or a person asks through {host}/request and the provider passes that on, you will delete your copies, including backups you control.
@@ -2998,18 +3289,16 @@ By receiving the request files you agree:
 
 {commercial_clause}
 
-The request files contain names and career profiles of living people, assembled from many
-published facts. That is why they are not deposited. No participants were recruited and
-nobody was contacted. The information was published by programmes, by the people themselves or, for some CVs, by a gallery or institution that presents them.
+{why}
 
 The author reviews every request. There is no automatic approval and no embargo.
 """
 
 
-def _column_index(ipw: bool) -> dict[str, set[str]]:
+def _column_index(ipw: bool, open_roster: bool = False) -> dict[str, set[str]]:
     """Columns the codebook claims, so a new field cannot ship undocumented."""
     found: dict[str, set[str]] = defaultdict(set)
-    for line in _codebook(ipw).splitlines():
+    for line in _codebook(ipw, open_roster=open_roster).splitlines():
         if not line.startswith("| `"):
             continue
         parts = [part.strip(" `") for part in line.strip("|").split("|")]
@@ -3018,8 +3307,8 @@ def _column_index(ipw: bool) -> dict[str, set[str]]:
     return found
 
 
-def _check_codebook(written: Mapping[str, list[str]], *, ipw: bool) -> None:
-    documented = _column_index(ipw)
+def _check_codebook(written: Mapping[str, list[str]], *, ipw: bool, open_roster: bool = False) -> None:
+    documented = _column_index(ipw, open_roster)
     for name, fields in written.items():
         missing = [field_name for field_name in fields if field_name not in documented.get(name, set())]
         if missing:
@@ -3051,6 +3340,16 @@ RIGHTS_REST = (
 )
 
 
+def _rights_rest(settings: ReleaseSettings) -> str:
+    """``RIGHTS_REST`` for the mode built: with an open roster the deposit itself names people."""
+    if not settings.open_roster:
+        return RIGHTS_REST
+    named = "people named on the cited pages"
+    if named not in RIGHTS_REST:
+        raise ReleaseError("the rights text no longer has the sentence the open-roster wording replaces")
+    return RIGHTS_REST.replace(named, "people named in these files or on the cited pages")
+
+
 def _license_notice(version: str, settings: ReleaseSettings) -> str:
     """Short licence notice. The legal code stays at the URL; it is not copied here.
 
@@ -3066,7 +3365,7 @@ def _license_notice(version: str, settings: ReleaseSettings) -> str:
         "\n"
         f"To view a copy of this license, visit {licence.legalcode}\n"
         "\n"
-        f"{RIGHTS_SCOPE} {RIGHTS_REST.split(';')[0]}.\n"
+        f"{RIGHTS_SCOPE} {_rights_rest(settings).split(';')[0]}.\n"
     )
 
 
@@ -3135,15 +3434,27 @@ def _request_readme(version: str, settings: ReleaseSettings) -> str:
         if settings.commercial_use
         else "Commercial use is not allowed."
     )
+    # With an open roster the two roster files are in the open record, so this folder lists
+    # people.csv and activities.csv only and says where the roster files are.
+    if settings.open_roster:
+        intro = """These files hold the career rows of the Giye register: one row per person and
+one row per activity, under a code. They are not deposited on Zenodo or
+anywhere else. The author provides them directly to a recipient whose request
+was reviewed and accepted. The roster files (`roster_facts.csv` and
+`roster_names.csv`) are in the open record and not in this folder."""
+        roster_items = ""
+    else:
+        intro = """These files hold the person-level rows of the Giye register. They are not
+deposited on Zenodo or anywhere else. The author provides them directly to a
+recipient whose request was reviewed and accepted."""
+        roster_items = """- `roster_facts.csv` — one row per published person and admitted roster edition: `gy_id`, `frame_code`, `programme`, `year`, the per-person `source_url` (the programme page when the person's row has no http(s) source), `collected_at`, and `staff` (`1` when the person's role in that edition was a staff role such as organiser, curator, jury or mentor, else `0`; the open entry tables count the first non-staff year).
+- `roster_names.csv` — `gy_id`, `name_ko`, `name_en` and aliases for published people. People hidden by request are not listed.
+"""
     return f"""# Giye request files {version}
 
-These files hold the person-level rows of the Giye register. They are not
-deposited on Zenodo or anywhere else. The author provides them directly to a
-recipient whose request was reviewed and accepted.
+{intro}
 
-- `roster_facts.csv` — one row per published person and admitted roster edition: `gy_id`, `frame_code`, `programme`, `year`, the per-person `source_url` (the programme page when the person's row has no http(s) source), `collected_at`, and `staff` (`1` when the person's role in that edition was a staff role such as organiser, curator, jury or mentor, else `0`; the open entry tables count the first non-staff year).
-- `roster_names.csv` — `gy_id`, `name_ko`, `name_en` and aliases for published people. People hidden by request are not listed.
-- `people.csv` — one row per published person under {code}, with entry year, entry generation, record depth, programme codes and a team flag. No names and no `gy_id`.{weight_line}
+{roster_items}- `people.csv` — one row per published person under {code}, with entry year, entry generation, record depth, programme codes and a team flag. No names and no `gy_id`.{weight_line}
 - `activities.csv` — activity-channel rows under the same code: year, kind, institution ids when the institution is in the open list, and whether the row came from a CV or a roster. No titles and no source URLs.
 
 A row whose `publishable` is `no` is omitted from `activities.csv`. A missing `publishable` is kept. The open CV tables use that same rule.
@@ -3177,14 +3488,23 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
     }
     site = {"identifier": settings.site_url, "relation": "isDocumentedBy", "scheme": "url"}
     request = f"{settings.site_url}/request" if settings.site_url else "the site's request page"
-    record = {
-        "upload_type": "dataset",
-        "publication_date": version if re.fullmatch(r"\d{4}-\d{2}-\d{2}", version) else "",
-        # One title for the dataset ([release] title): the README citation, CITATION.cff
-        # and the LICENSE line use the same string, so the record is cited under one name.
-        "title": settings.title,
-        "creators": creators,
-        "description": (
+    # What the record holds follows [release] open_roster: the deposit that was built.
+    if settings.open_roster:
+        holds = (
+            "Programme, institution, roster and summary tables for programmes in the Korean media-art "
+            "field. The roster files list who took part in which edition of an admitted programme and under "
+            "which name, with the source page and the collection date, as the programmes announced it. "
+            "Summary tables cover first entry, activity kind, country of activity and how "
+            "complete each record is. Counts taken from the roster files are exact. In the tables that count "
+            f"CV rows or records, cells under {settings.k} people are removed and counts are rounded to five. "
+            f"Institutions that the records of at least {settings.k} people name are included. The record also lists every programme "
+            "that was examined, with the recorded decision and the reasons against the five eligibility criteria, each "
+            "roster edition with its size, and how many people entered two programmes. "
+            "Career rows derived from CVs, which combine many published facts into profiles of living people, "
+            f"are not deposited; researchers request them at {request}. "
+        )
+    else:
+        holds = (
             "Programme, institution and summary tables for programmes in the Korean media-art "
             "field. Summary tables cover first entry, activity kind, country of activity and how "
             "complete each record is, after cells under 10 people are removed and counts are rounded to five. "
@@ -3193,9 +3513,19 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
             "roster edition with its rounded size, and how many people entered two programmes. "
             "Person-level files (roster rows, names "
             f"and career rows) are not deposited; researchers request them at {request}. "
+        )
+    record = {
+        "upload_type": "dataset",
+        "publication_date": version if re.fullmatch(r"\d{4}-\d{2}-\d{2}", version) else "",
+        # One title for the dataset ([release] title): the README citation, CITATION.cff
+        # and the LICENSE line use the same string, so the record is cited under one name.
+        "title": settings.title,
+        "creators": creators,
+        "description": (
+            holds
             + RIGHTS_SCOPE
             + " "
-            + RIGHTS_REST.split(";")[0]
+            + _rights_rest(settings).split(";")[0]
             + ". CV lines were read into dated activity rows by a large language model "
             "(Claude, Anthropic); normalisation rules were reviewed by AI agents and judged by "
             "the author before use."
@@ -3208,7 +3538,10 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
         "related_identifiers": [software, site],
         # Zenodo shows notes on the public record, so they hold only facts about the data.
         "notes": (
-            "Dataset languages: eng/kor (English column names and documentation; Korean programme "
+            "Dataset languages: eng/kor (English column names and documentation; Korean programme, "
+            "institution and personal names)."
+            if settings.open_roster
+            else "Dataset languages: eng/kor (English column names and documentation; Korean programme "
             "and institution names)."
         ),
     }
@@ -3217,9 +3550,15 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
     return record
 
 
-def _manifest_note(copied: Sequence[str], missing: Sequence[str]) -> str:
-    """The manifest's note: what the digests cover, and which rule documents were or were not copied."""
+def _manifest_note(copied: Sequence[str], missing: Sequence[str], open_roster: bool = False) -> str:
+    """The manifest's note: what the digests cover, where the roster files are when they are open, and which rule documents were or were not copied."""
     note = "sha256 covers every file in open/ and request/ except the two copies of this manifest."
+    if open_roster:
+        note += (
+            " open_roster is true: roster_facts.csv and roster_names.csv are in open/, the counts of editions.csv,"
+            " programme_overlap.csv, edition_year.csv and entry_generation.csv are exact, and request/ holds"
+            " people.csv and activities.csv."
+        )
     if copied:
         note += (
             f" Copied from the software's docs/ into open/, bytes unchanged, under its licence ({SOFTWARE_LICENCE}): "
@@ -3257,17 +3596,25 @@ def build_release(
     two builds do not reuse pseudonyms. Aggregates do not use the pseudonym, so
     they stay the same. The build writes into a temporary directory and keeps
     it only after the checks pass, REL-GEO last.
+
+    ``[release] open_roster`` is the one switch between the two tier layouts.
+    It decides where ``ROSTER_FILES`` are written, puts the roster-derived
+    builders in their ``exact`` mode, and is passed to the guards and to every
+    text the build writes, so no file is special-cased anywhere else.
     """
     if not VERSION_RE.fullmatch(version or ""):
         raise ReleaseError("version must be a short token of letters, digits, '.', '_' or '-'")
     settings = config.release
     _open_licence(settings)  # an unknown licence stops the build before anything is written
     if settings.open_names:
-        # REL-GEO: names are request-only. A switch that would put them in open/ stops the build.
+        # REL-GEO: this switch never opens names. The roster layer (facts and names together)
+        # is opened by open_roster, which also makes the roster-derived tables exact.
         raise ReleaseError(
-            "[release] open_names = true is not allowed: names are request-only (REL-GEO) and go to "
-            "request/roster_names.csv, never to open/. Set open_names = false or remove it."
+            "[release] open_names = true is not allowed: under this switch names are request-only (REL-GEO) and "
+            "go to request/roster_names.csv. Set open_names = false or remove it. To deposit the roster layer "
+            "(roster_facts.csv and roster_names.csv) in open/, set [release] open_roster = true."
         )
+    open_roster = settings.open_roster
     output = (config.data / "release" / version).resolve()
     key_path = (config.work / "release" / f"{version}_key.csv").resolve()
     if _is_inside(key_path, output):
@@ -3284,14 +3631,15 @@ def build_release(
     roster_fields, roster = _roster_facts(population)
     programme_fields, programmes = _programmes(population, config)
     # The entrant tables are checked against the roster facts (D5): the site
-    # publishes that roster, so it is the attacker's auxiliary data even though
-    # roster_facts.csv is only in request/.
-    edition_rows, generation_rows = _entrant_tables(population, k)
+    # publishes that roster, so it is the attacker's auxiliary data even when
+    # roster_facts.csv is only in request/. With an open roster the four
+    # roster-derived tables are exact (the rule above ``_open_file_names``).
+    edition_rows, generation_rows = _entrant_tables(population, k, exact=open_roster)
     # Registry and roster tables added after the mock journal review (2026-12-14): what
     # was examined and why, how large each edition is, and how programmes share people.
     verdict_rows = _programme_verdicts(population)
-    roster_edition_rows = _editions(population, roster, k)
-    overlap_rows = _programme_overlap(population, k)
+    roster_edition_rows = _editions(population, roster, k, exact=open_roster)
+    overlap_rows = _programme_overlap(population, k, exact=open_roster)
     rule_documents, missing_documents = _rule_documents()
     kind_rows, country_rows, kind_cells, _country_cells, by_kind = _cv_tables(config, population, k)
     depth_rows, _depth_cells = _depth_table(depths, k, publish_total=publish_people_total)
@@ -3385,21 +3733,37 @@ def build_release(
         "editions.csv": (EDITION_FIELDS, roster_edition_rows),
         "programme_overlap.csv": (OVERLAP_FIELDS, overlap_rows),
     }
-    if set(open_tables) != set(OPEN_FILES):
-        raise ReleaseError("the open tables written are not the tables OPEN_FILES names")
-    request_tables = {
+    roster_tables = {
         "roster_facts.csv": (roster_fields, roster),
         "roster_names.csv": (ROSTER_NAME_FIELDS, roster_names),
+    }
+    if set(roster_tables) != set(ROSTER_FILES):
+        raise ReleaseError("the roster tables written are not the tables ROSTER_FILES names")
+    career_tables = {
         "people.csv": (people_fields, people),
         "activities.csv": (activity_fields, activities),
     }
-    _assert_clear(_open_cv_leaks(open_tables, secrets, programme_urls), "open tier")
+    # The one place the roster layer is assigned to a tier.
+    if open_roster:
+        open_tables.update(roster_tables)
+        request_tables = career_tables
+    else:
+        request_tables = {**roster_tables, **career_tables}
+    if set(open_tables) != _open_file_names(open_roster):
+        raise ReleaseError("the open tables written are not the tables OPEN_FILES names")
+    # A roster row's own source is a roster source like the programme page: a CV URL that
+    # equals one is that source, not a CV row. It matters only when those rows are open.
+    roster_sources = set(programme_urls)
+    if open_roster:
+        roster_sources |= {row["source_url"] for row in roster if row.get("source_url")}
+    _assert_clear(_open_cv_leaks(open_tables, secrets, roster_sources), "open tier")
     _check_codebook(
         {
             **{f"open/{name}": fields for name, (fields, _rows) in open_tables.items()},
             **{f"request/{name}": fields for name, (fields, _rows) in request_tables.items()},
         },
         ipw=ipw_on,
+        open_roster=open_roster,
     )
     judgements: dict | None = None
     if settings.judgements_path:
@@ -3428,12 +3792,12 @@ def build_release(
         "README.md": _datasheet(stats, settings, version, ledger_version, list(rule_documents)),
         "LICENSE": _license_notice(version, settings),
         "CITATION.cff": _citation_cff(version, settings),
-        "CODEBOOK.md": _codebook(ipw_on, settings.ipw_method, rules_pointer),
+        "CODEBOOK.md": _codebook(ipw_on, settings.ipw_method, rules_pointer, open_roster=open_roster),
         "DUA.md": _dua(settings),
     }
     request_texts = {
         "README.md": _request_readme(version, settings),
-        "CODEBOOK.md": _request_codebook(ipw_on, settings.ipw_method, rules_pointer),
+        "CODEBOOK.md": _request_codebook(ipw_on, settings.ipw_method, rules_pointer, open_roster=open_roster),
     }
     open_zenodo = _zenodo_record(version, settings)
     published_name_tokens: set[str] = set()
@@ -3441,7 +3805,9 @@ def build_release(
         published_name_tokens |= _person_name_tokens(population.artists[ledger_id])
     _assert_clear(
         open_name_leaks(
-            open_tables,
+            # The roster files are not read here when they are open files: published names are
+            # their content. Every other open table and text is scanned as before.
+            {name: table for name, table in open_tables.items() if name not in ROSTER_FILES},
             # The copied rule documents are not read here. They are the software's own published
             # text, not derived from the register, and their ordinary words (a model's name, column
             # words) equal name tokens. The identifier and hidden-person scans still read them.
@@ -3516,10 +3882,11 @@ def build_release(
             "k": k,
             "licence": settings.licence,
             "open_names": settings.open_names,
+            "open_roster": open_roster,
             "pseudonym": settings.pseudonym,
             "commercial_use": settings.commercial_use,
             "tiers": {"open": "zenodo", "request": REQUEST_TIER},
-            "note": _manifest_note(list(rule_documents), missing_documents),
+            "note": _manifest_note(list(rule_documents), missing_documents, open_roster),
             "counts": {name: manifest_files[name]["rows"] for name in manifest_files if name.endswith(".csv")},
             "files": manifest_files,
         }
@@ -3543,7 +3910,16 @@ def build_release(
             if path.suffix == ".csv":
                 with path.open(encoding="utf-8", newline="") as handle:
                     headers[label] = next(csv.reader(handle), [])
-        _assert_clear(open_person_level_leaks(headers, deposited_texts, id_prefix=config.id_prefix), "REL-GEO")
+        _assert_clear(
+            open_person_level_leaks(
+                headers,
+                deposited_texts,
+                id_prefix=config.id_prefix,
+                open_roster=open_roster,
+                ledger_ids=secrets["ledger_ids"],
+            ),
+            "REL-GEO",
+        )
         if output.exists():
             shutil.rmtree(output)
         tmp.rename(output)
