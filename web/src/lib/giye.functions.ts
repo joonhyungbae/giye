@@ -7,6 +7,7 @@ import type {
   ArtistLink,
   BackgroundEntry,
   Collaboration,
+  DatasetDeposit,
   DatasetVersion,
   Vocabulary,
 } from "./giye.types";
@@ -24,6 +25,7 @@ import {
   loadContentRevisions,
   loadCoverage,
   loadCitationMeta,
+  loadDatasetDeposits,
   loadDatasetVersions,
   loadFrames,
   loadLinks,
@@ -74,6 +76,12 @@ export const getArtistIndex = createServerFn({ method: "GET" }).handler(async ()
 
 export const getVocabularies = createServerFn({ method: "GET" }).handler(async () => {
   return loadVocabularies() as Vocabulary[];
+});
+
+export const getDatasetDeposits = createServerFn({ method: "GET" }).handler(async () => {
+  return loadDatasetDeposits().sort((a, b) =>
+    b.published_at.localeCompare(a.published_at),
+  ) as DatasetDeposit[];
 });
 
 export const getDatasetVersions = createServerFn({ method: "GET" }).handler(async () => {

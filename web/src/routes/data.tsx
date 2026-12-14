@@ -3,12 +3,13 @@ import { createFileRoute } from "@tanstack/react-router";
 import { CiteDialog } from "@/components/CiteDialog";
 import { absoluteUrl, contactHref, datasetIndexTitle, fieldPeopleEn, pageTitle, site } from "@/config/site";
 import { admittedProgrammesEn, admittedProgrammesKo } from "@/lib/frame-population";
-import { getDatasetVersions, getHomeStats } from "@/lib/giye.functions";
+import { getDatasetDeposits, getDatasetVersions, getHomeStats } from "@/lib/giye.functions";
 import { useLang } from "@/lib/i18n";
 
 export const Route = createFileRoute("/data")({
   loader: async () => ({
     versions: await getDatasetVersions(),
+    deposits: await getDatasetDeposits(),
     stats: await getHomeStats(),
   }),
   head: () => ({
@@ -32,7 +33,7 @@ export const Route = createFileRoute("/data")({
 });
 
 function DataPage() {
-  const { versions, stats } = Route.useLoaderData();
+  const { versions, deposits, stats } = Route.useLoaderData();
   const { t } = useLang();
 
   return (
@@ -142,6 +143,41 @@ function DataPage() {
           02 / {t("버전", "Versions")}
         </h2>
         <div className="min-w-0 max-w-full overflow-x-auto">
+          {/* Why two lists: a Zenodo version is a fixed deposit with a DOI; the site rows below
+              record each change of the website's content. Mixing them would hide which is which. */}
+          {deposits.length ? (
+            <>
+              <h3 className="label-caps mb-2">{t("Zenodo에 공개한 판", "Versions deposited on Zenodo")}</h3>
+              <table className="mb-10 w-full min-w-xl text-sm">
+                <thead>
+                  <tr className="border-b border-border text-left label-caps">
+                    <th className="py-2">{t("판", "Version")}</th>
+                    <th>{t("공개일", "Published")}</th>
+                    <th>DOI</th>
+                    <th>{t("파일", "Files")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deposits.map((d) => (
+                    <tr key={d.doi} className="border-b border-border transition-colors hover:border-primary">
+                      <td className="py-4 font-mono text-primary">{d.version}</td>
+                      <td>{d.published_at}</td>
+                      <td>
+                        <a
+                          className="underline decoration-input underline-offset-4 hover:decoration-primary"
+                          href={`https://doi.org/${d.doi}`}
+                        >
+                          {d.doi}
+                        </a>
+                      </td>
+                      <td className="font-mono">{d.files}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <h3 className="label-caps mb-2">{t("사이트 기록", "Website records")}</h3>
+            </>
+          ) : null}
           <table className="w-full min-w-xl text-sm">
             <thead>
               <tr className="border-b border-border text-left label-caps">

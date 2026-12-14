@@ -21,6 +21,7 @@ import type {
   BackgroundEntry,
   CitationMeta,
   Collaboration,
+  DatasetDeposit,
   DatasetVersion,
   Vocabulary,
 } from "./giye.types";
@@ -210,6 +211,11 @@ export function loadVocabularies(): Vocabulary[] {
 
 export function loadDatasetVersions(): DatasetVersion[] {
   return readJson<DatasetVersion[]>("dataset_versions.json", []);
+}
+
+/** Published versions of the dataset deposit. Missing file: none deposited, an empty list. */
+export function loadDatasetDeposits(): DatasetDeposit[] {
+  return readJson<DatasetDeposit[]>("dataset_deposits.json", []);
 }
 
 /**

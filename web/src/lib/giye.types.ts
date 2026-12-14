@@ -117,6 +117,15 @@ export type DatasetVersion = {
   content_digest?: string;
 };
 
+/** One published version of the dataset deposit (dataset_deposits.json, written from Zenodo's API). */
+export type DatasetDeposit = {
+  version: string;
+  published_at: string;
+  doi: string;
+  files: number;
+  url: string;
+};
+
 /** The author and the snapshot every citation names (citations.json dataset entry). */
 export type CitationMeta = {
   author: string;
