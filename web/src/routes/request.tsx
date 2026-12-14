@@ -250,7 +250,7 @@ function RequestPage() {
         ) : (
           <>
             {kind === "data" ? (
-              // A request for the person-level files of a dataset release. The data-use
+              // A request for the CV-derived files of a dataset release (people.csv, activities.csv). The data-use
               // agreement in the open deposit sends researchers here and lists what to state.
               <p className="text-sm leading-7 text-muted-foreground">
                 {t(

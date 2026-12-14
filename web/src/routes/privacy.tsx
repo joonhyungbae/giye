@@ -149,8 +149,8 @@ function PrivacyPage() {
         <Section title={t("보유 기간과 파기", "Retention and destruction")}>
           <p className="mt-3">
             {t(
-              "기록은 기록부를 운영하는 동안 보유합니다. 삭제 요청을 받은 기록은 사이트에서 바로 내리고, 이후 데이터셋 버전에서 뺍니다. 그 기록의 원장 행은 요청을 되돌릴 수 있도록 공개하지 않는 곳에 따로 두며, 파기를 요청하면 파기합니다. 이미 연구자에게 제공한 사본은 연구자가 서명한 이용 조건에 따라 삭제합니다.",
-              "Records are kept while the register runs. A withdrawal request removes the record from the site at once and from later dataset versions. The ledger rows behind a withdrawal are kept apart, unpublished, so the request can be reversed, and are destroyed on request. Copies already given to researchers are deleted under the terms the researchers signed.",
+              "기록은 기록부를 운영하는 동안 보유합니다. 삭제 요청을 받은 기록은 사이트에서 바로 내리고, 이후 데이터셋 버전에서 뺍니다. 그 기록의 원장 행은 요청을 되돌릴 수 있도록 공개하지 않는 곳에 따로 두며, 파기를 요청하면 파기합니다. 이미 연구자에게 제공한 사본은 연구자가 서명한 이용 조건에 따라 삭제합니다. Zenodo에 올라간 이전 데이터셋 버전에 그 기록이 있으면 배준형이 Zenodo에 그 버전의 철회를 요청합니다. 다른 사람이 이미 내려받은 공개 데이터셋 사본은 회수할 수 없습니다.",
+              "Records are kept while the register runs. A withdrawal request removes the record from the site at once and from later dataset versions. The ledger rows behind a withdrawal are kept apart, unpublished, so the request can be reversed, and are destroyed on request. Copies already given to researchers are deleted under the terms the researchers signed. Where an earlier dataset version on Zenodo holds the record, the author asks Zenodo to withdraw that version. Copies of the open dataset that others have already downloaded cannot be recalled.",
             )}
           </p>
         </Section>
@@ -158,8 +158,8 @@ function PrivacyPage() {
         <Section title={t("제3자 제공", "Provision to third parties")}>
           <p className="mt-3">
             {t(
-              "Zenodo(CERN 운영)에 올린 데이터셋에는 프로그램 표, 기관 표, 집계 표가 들어 있고 사람 단위 행은 들어 있지 않습니다. 사람 단위 파일(명단 사실, 이름, 배포판마다 정하는 코드로 묶은 경력 행)은 배준형이 신원을 확인한 연구자에게 요청에 따라 제공하며, 연구자는 비영리 연구에만 쓰기로 한 이용 조건에 동의합니다. 배준형이 모든 요청을 직접 검토합니다.",
-              "The dataset on Zenodo (operated by CERN) holds programme, institution and aggregate tables, with no person-level rows. Person-level files (roster facts, names, and career rows under a per-release code) are provided by the author to identified researchers on request, under terms that limit use to non-commercial research. The author reviews every request.",
+              "Zenodo(CERN 운영)에 올린 데이터셋에는 프로그램 표, 기관 표, 집계 표와 명단 파일이 들어 있습니다. 명단 파일은 프로그램이 발표한 내용으로, 누가 어느 프로그램 회차에 참여했는지를 식별자, 이름, 출처 주소와 함께 적은 것입니다. CV에서 뽑은 경력 행(이름 없이 배포판마다 정하는 코드로 묶음)은 데이터셋에 넣지 않고, 배준형이 신원을 확인한 연구자에게 요청에 따라 제공하며, 연구자는 비영리 연구에만 쓰기로 한 이용 조건에 동의합니다. 배준형이 모든 요청을 직접 검토합니다.",
+              "The dataset on Zenodo (operated by CERN) holds programme, institution and aggregate tables and the roster files. The roster files repeat what programmes announced: who took part in which programme edition, with the identifier, the names and the source address. Career rows drawn from CVs (without names, under a per-release code) are not in the dataset; the author provides them to identified researchers on request, under terms that limit use to non-commercial research. The author reviews every request.",
             )}
           </p>
         </Section>
@@ -207,6 +207,20 @@ function PrivacyPage() {
                     {t(
                       "사이트 트래픽을 자기 네트워크(터널)를 거쳐 서버로 전달합니다.",
                       "Carries site traffic through its network (a tunnel) to the server.",
+                    )}
+                  </td>
+                </tr>
+                <tr className="border-b border-border align-top">
+                  <td className="py-2">
+                    {t("데이터셋 저장소", "Dataset repository")}
+                  </td>
+                  <td className="py-2">
+                    Zenodo (CERN, {t("스위스", "Switzerland")})
+                  </td>
+                  <td className="py-2">
+                    {t(
+                      "공개 데이터셋의 각 버전을 보관하고 공개합니다. 이름이 들어 있는 명단 파일이 여기에 포함됩니다.",
+                      "Stores and publishes each version of the open dataset, including the roster files with names.",
                     )}
                   </td>
                 </tr>
@@ -313,8 +327,8 @@ function PrivacyPage() {
         <Section title={t("데이터셋", "Dataset")}>
           <p className="mt-3">
             {t(
-              "사이트에는 내려받기, 내보내기, API 기능이 없습니다. 사람 단위 행이 없는 표로 이루어진 데이터셋은 Zenodo에 공개합니다. 사람 단위 파일은 요청한 연구자가 이용 조건에 동의하면 제공합니다. 여러 사람을 아우르는 응답에는 아래 '첫 화면이 보내는 것'에 적은 항목만 담깁니다. 기록의 제목과 출처 URL 전체는 한 사람씩 제공합니다.",
-              "The site has no download, export or API. A dataset made of tables that contain no person-level rows is deposited on Zenodo. Person-level files are provided to researchers on request under a data use agreement. A response that covers many people carries only the fields listed under “What one home page load sends” below. A record's title and its full source URL are served one person at a time.",
+              "사이트에는 내려받기, 내보내기, API 기능이 없습니다. 데이터셋은 Zenodo에 공개합니다. 프로그램 표, 기관 표, 집계 표와 명단 파일(식별자, 이름, 참여한 프로그램 회차, 출처 주소)이 들어 있습니다. CV에서 뽑은 경력 행은 요청한 연구자가 이용 조건에 동의하면 제공합니다. 여러 사람을 아우르는 응답에는 아래 '첫 화면이 보내는 것'에 적은 항목만 담깁니다. 기록의 제목과 출처 URL 전체는 한 사람씩 제공합니다.",
+              "The site has no download, export or API. The dataset is deposited on Zenodo. It holds programme, institution and aggregate tables and the roster files (identifier, names, programme editions taken part in, source addresses). Career rows drawn from CVs are provided to researchers on request under a data use agreement. A response that covers many people carries only the fields listed under “What one home page load sends” below. A record's title and its full source URL are served one person at a time.",
             )}
           </p>
         </Section>
@@ -350,6 +364,12 @@ function PrivacyPage() {
             {t(
               "2026-12-14: 전면 개정. 사람 페이지에서 CV의 거주 문구에서 끌어낸 국가와 지역 값을 뺐습니다.",
               "2026-12-14: full rewrite; the country and region derived from a CV's base phrase removed from person pages.",
+            )}
+          </p>
+          <p className="mt-3 text-sm text-muted-foreground">
+            {t(
+              "2026-12-14: 명단 파일(식별자, 이름, 참여한 프로그램 회차, 출처 주소)을 Zenodo의 공개 데이터셋에 넣기로 했습니다. CV에서 뽑은 경력 행은 요청제로 둡니다.",
+              "2026-12-14: the roster files (identifier, names, programme editions, source addresses) become part of the open dataset on Zenodo. Career rows drawn from CVs stay on request.",
             )}
           </p>
         </Section>

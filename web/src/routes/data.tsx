@@ -17,7 +17,7 @@ export const Route = createFileRoute("/data")({
       {
         name: "description",
         content:
-          "기예 데이터는 이 웹사이트에서 열람할 수 있습니다. 자동화된 수집과 대량 복제는 허용하지 않으며, 연구용 사람 단위 데이터는 이용 약정 아래 요청 시 공유합니다. Giye data can be read on this website; automated collection and bulk copying are not permitted, and person-level data for research are shared on request under a data-use agreement.",
+          "기예 데이터는 이 웹사이트에서 열람할 수 있습니다. 사이트의 자동화된 수집과 대량 복제는 허용하지 않습니다. 명단 파일을 포함한 데이터셋은 Zenodo에 공개하며, CV에서 뽑은 경력 행은 이용 약정 아래 요청 시 공유합니다. Giye data can be read on this website; automated collection and bulk copying of the site are not permitted. The dataset, with the roster files, is deposited on Zenodo, and career rows drawn from CVs are shared on request under a data-use agreement.",
       },
       { property: "og:title", content: "인용 Citation — 기예 Giye" },
       {
@@ -45,8 +45,8 @@ function DataPage() {
           </h1>
           <p className="max-w-xl leading-7 text-muted-foreground">
             {t(
-              "기예의 기록은 이 웹사이트에서 읽을 수 있습니다. 크롤러·스크립트를 이용한 자동 수집과 대량 복제·재배포는 허용하지 않습니다. 연구에 사람 단위 데이터가 필요하면 이용 약정을 맺고 ",
-              "Giye's records can be read on this website. Automated collection by crawlers or scripts, and bulk copying or redistribution, are not permitted. Researchers who need person-level data can request it under a data-use agreement by writing to ",
+              "기예의 기록은 이 웹사이트에서 읽을 수 있습니다. 사이트를 크롤러·스크립트로 자동 수집하거나 대량 복제·재배포하는 것은 허용하지 않습니다. 명단 파일을 포함한 데이터셋은 Zenodo에 공개합니다. CV에서 뽑은 경력 행이 연구에 필요하면 이용 약정을 맺고 ",
+              "Giye's records can be read on this website. Automated collection of the site by crawlers or scripts, and bulk copying or redistribution of it, are not permitted. The dataset, with the roster files, is deposited on Zenodo. Researchers who need the career rows drawn from CVs can request them under a data-use agreement by writing to ",
             )}
             <a
               className="underline decoration-input underline-offset-4 hover:decoration-primary"
