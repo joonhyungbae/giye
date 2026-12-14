@@ -174,6 +174,21 @@ holds a rule id or one of the software's internal words (`plain_text_problems`).
 data reads the deposit alone, and an id such as K1 is defined only in the software's documents. The
 reference archive builds its deposit this way.
 
+### Robots withhold (ROBOTS-WITHHOLD)
+
+`[release] withhold_robots_refused_cv = true` leaves out the CV rows read from a stored CV copy whose
+source robots.txt now refuses. A source counts when it has a stored copy (`snapshot_path` in
+`cv_sources.csv`), its latest pull ended in an error, and the latest `cv_pull_failed` item the puller
+queued for it says that a parsed robots.txt refused the request (`not fetched (disallowed)`). An
+unreachable robots.txt (`unreachable_disallowed`) does not count, because it says nothing about the
+host's rule, and a source that a later pull fetched again is no longer withheld. The rows are left out of
+`request/activities.csv`, the open CV tables and `cv_weight`; the people keep their roster rows and their
+`record_depth`. `stats.json` gives the counts under `cv_withheld_robots` and the README states them. Why:
+the register does not fetch what a host's robots.txt disallows, so it does not provide rows read from a copy
+stored at such an address, whether the copy was stored before the check stopped requests or before the
+host changed its rule. Roster rows keep the address they cite: citing an address sends no request, and no
+release carries the stored bytes of a cited page.
+
 ### Rule documents
 
 When the build runs from a checkout of the software (`<root>/src/giye` with

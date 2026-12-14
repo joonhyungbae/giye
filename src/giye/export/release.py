@@ -491,6 +491,51 @@ class _Population:
     roles: dict[tuple[str, str], str]
     frames: dict[str, object]
     admitted_codes: set[str]
+    # CV source ids whose rows the release leaves out (ROBOTS-WITHHOLD); empty when the rule is off.
+    withheld_cv_sources: frozenset[str] = frozenset()
+
+
+ROBOTS_REFUSAL = "not fetched (disallowed)"
+
+
+def _robots_refused_cv_sources(config: Config) -> frozenset[str]:
+    """ROBOTS-WITHHOLD: CV sources whose stored copy is at an address robots.txt now disallows.
+
+    A source counts when it has a stored copy (``snapshot_path``), its latest
+    pull ended in an error (``last_status`` ``error``), and the latest
+    ``cv_pull_failed`` item the puller queued for it says that a parsed
+    robots.txt refused the request (``not fetched (disallowed)``). The copy was
+    stored by an earlier pull, before the check stopped refused requests or
+    before the host changed its rule. An unreachable robots.txt
+    (``unreachable_disallowed``) does not count: it says nothing about the
+    host's rule. A source that a later pull fetched again has another
+    ``last_status`` and is not withheld.
+    Why: the register does not fetch what a host's robots.txt disallows, so it
+    does not provide rows read from a copy at such an address either.
+    """
+    latest: dict[str, tuple[str, str]] = {}
+    for row in read_csv(config.ledger / "review_queue.csv"):
+        if row.get("reason") != "cv_pull_failed":
+            continue
+        detail = row.get("detail") or ""
+        source_id = detail.split(":", 1)[0].strip()
+        stamp = row.get("created_at") or ""
+        if source_id and (source_id not in latest or stamp >= latest[source_id][0]):
+            latest[source_id] = (stamp, detail)
+    withheld = set()
+    for row in read_csv(config.ledger / "cv_sources.csv"):
+        source_id = row.get("source_id") or ""
+        if not (row.get("snapshot_path") or "").strip() or (row.get("last_status") or "") != "error":
+            continue
+        if ROBOTS_REFUSAL in latest.get(source_id, ("", ""))[1]:
+            withheld.add(source_id)
+    return frozenset(withheld)
+
+
+def _withheld_cv_row(row: Mapping[str, str], withheld: frozenset[str]) -> bool:
+    """True when the row was read from a CV source that ROBOTS-WITHHOLD leaves out."""
+    origin = str(row.get("origin") or "")
+    return bool(withheld) and origin.startswith("cv:") and origin[len("cv:"):] in withheld
 
 
 def _load_population(config: Config) -> tuple[_Population, object]:
@@ -1294,14 +1339,16 @@ def _measure_rows(first_cells: dict[tuple, Cell], k: int, *, exact: bool = False
     return rows
 
 
-def _kept_cv_row(row: Mapping[str, str]) -> bool:
+def _kept_cv_row(row: Mapping[str, str], withheld: frozenset[str] = frozenset()) -> bool:
     """A CV activity row the open tables and ``cv_weight`` both count.
 
-    ``origin`` starts with ``cv:``, the channel is ``activity``, and
-    ``publishable`` is not ``no``. A missing ``publishable`` is kept, the
-    same rule as ``_publishable_dropped``.
+    ``origin`` starts with ``cv:``, the channel is ``activity``, the source is
+    not withheld (``_withheld_cv_row``), and ``publishable`` is not ``no``. A
+    missing ``publishable`` is kept, the same rule as ``_publishable_dropped``.
     """
     if not str(row.get("origin") or "").startswith("cv:"):
+        return False
+    if _withheld_cv_row(row, withheld):
         return False
     if (row.get("activity_channel") or "") != "activity":
         return False
@@ -1337,7 +1384,7 @@ def _cv_tables(
     kind_rows_all: dict[str, int] = defaultdict(int)
     cv_people: set[str] = set()
     for row in read_csv(config.processed / "activities.csv"):
-        if not _kept_cv_row(row):
+        if not _kept_cv_row(row, population.withheld_cv_sources):
             continue
         ledger_id = row.get("ledger_id") or ""
         if ledger_id not in population.published:
@@ -1574,7 +1621,7 @@ def _request_activities(
     for row in read_csv(config.processed / "activities.csv"):
         if (row.get("activity_channel") or "") != "activity":
             continue
-        if _publishable_dropped(row):
+        if _publishable_dropped(row) or _withheld_cv_row(row, population.withheld_cv_sources):
             continue
         ledger_id = row.get("ledger_id") or ""
         if ledger_id not in population.published:
@@ -2356,7 +2403,7 @@ def _cv_ledger_ids(config: Config, population: _Population) -> set[str]:
     """Published people who have a kept CV activity row (``_kept_cv_row``)."""
     found: set[str] = set()
     for row in read_csv(config.processed / "activities.csv"):
-        if not _kept_cv_row(row):
+        if not _kept_cv_row(row, population.withheld_cv_sources):
             continue
         ledger_id = row.get("ledger_id") or ""
         if ledger_id in population.published:
@@ -2400,6 +2447,7 @@ def _stats(
     config: Config,
     ipw: dict[str, object] | None = None,
     judgements: dict | None = None,
+    withheld: dict[str, object] | None = None,
 ) -> dict:
     people = len(population.published)
     editions = len({(row["programme"], row["year"]) for row in roster if row.get("year")})
@@ -2431,7 +2479,32 @@ def _stats(
         payload["ipw"] = ipw
     if judgements is not None:
         payload["judgements"] = judgements
+    if withheld is not None:
+        payload["cv_withheld_robots"] = withheld
     return payload
+
+
+def _withheld_stats(config: Config, population: _Population, k: int) -> dict[str, object]:
+    """ROBOTS-WITHHOLD counts: sources, and the rows and people the rule left out.
+
+    A row counts when the release would otherwise have provided it: channel
+    ``activity``, ``publishable`` not ``no``, a published person, and a
+    withheld source. Counts below ``k`` read ``suppressed``, as ``cv_rows`` does.
+    """
+    rows = 0
+    people: set[str] = set()
+    for row in read_csv(config.processed / "activities.csv"):
+        if (row.get("activity_channel") or "") != "activity" or _publishable_dropped(row):
+            continue
+        ledger_id = row.get("ledger_id") or ""
+        if ledger_id in population.published and _withheld_cv_row(row, population.withheld_cv_sources):
+            rows += 1
+            people.add(ledger_id)
+    return {
+        "sources": len(population.withheld_cv_sources),
+        "rows": rows if rows >= k or rows == 0 else SUPPRESSED,
+        "people": len(people) if len(people) >= k or not people else SUPPRESSED,
+    }
 
 
 def _sha256(path: Path) -> str:
@@ -2669,7 +2742,7 @@ No participants were recruited and nobody was contacted. The rows are
 published information: roster pages, catalogues, press releases, and CVs
 published online by the person or, for some, by a gallery or institution
 that presents them. The software checks robots.txt before every request
-and sends none that it disallows. Platforms whose terms forbid collection are not fetched. A fact
+and sends none that it disallows.{_withheld_sentence(stats)} Platforms whose terms forbid collection are not fetched. A fact
 without a source URL and a collection date is not published.
 
 ## Files
@@ -3763,6 +3836,7 @@ _PLAIN_STATS_KEYS = (
     ("record_depth", "people per level of `record_depth.csv`"),
     ("ipw", "`people_weighted`: people in `people.csv` with a `cv_weight`"),
     ("judgements", "counts of the author's checks of automatic steps: for each step, how many cases were checked and how many were right"),
+    ("cv_withheld_robots", "stored CV copies whose address robots.txt now disallows (`sources`), and the CV rows and people left out because of them (`rows`, `people`)"),
 )
 
 
@@ -3826,6 +3900,20 @@ def _plain_stats(stats: dict) -> dict:
 def _n(value: object) -> str:
     """A count with thousands separators; a token such as ``suppressed`` as it is."""
     return f"{value:,}" if isinstance(value, int) and not isinstance(value, bool) else str(value)
+
+
+def _withheld_sentence(stats: Mapping) -> str:
+    """README sentence for ROBOTS-WITHHOLD, empty when the rule is off or left nothing out."""
+    withheld = stats.get("cv_withheld_robots")
+    if not withheld or not withheld.get("sources"):
+        return ""
+    rows, people = withheld["rows"], withheld["people"]
+    rows_text = f"{rows:,}" if isinstance(rows, int) else "a suppressed number of"
+    people_text = f"{people:,}" if isinstance(people, int) else "a suppressed number of"
+    return (
+        f" CV rows read from {withheld['sources']:,} stored CV copies whose address the host's robots.txt now"
+        f" disallows are left out of this version: {rows_text} rows of {people_text} people."
+    )
 
 
 def _plain_readme(stats: dict, settings: ReleaseSettings, version: str, ledger_version: str, editions_rows: int) -> str:
@@ -3893,7 +3981,7 @@ asked to be hidden are in no file. A CV adds activity rows and does not decide w
 No participants were recruited and nobody was contacted. The rows are published information: programme pages,
 catalogues, press releases, and CVs published online by the person or, for some, by a gallery or institution
 that presents them. Since 4 October 2026 the software checks robots.txt before every request and sends none that
-it disallows; copies stored before that day are described under Known limits. Platforms whose terms forbid
+it disallows; copies stored before that day are described under Known limits.{_withheld_sentence(stats)} Platforms whose terms forbid
 collection are not fetched. A large language model read CV lines into dated activity rows. Written rules
 decide when two entries are the same person and merge the spellings of a venue or a funder. The author checked
 the output of the rules listed in `stats.json` under `judgements`.
@@ -4082,6 +4170,8 @@ def build_release(
         raise ReleaseError(f"processed activities not found ({config.processed / 'activities.csv'}); run giye normalize")
 
     population, privacy = _load_population(config)
+    if settings.withhold_robots_refused_cv:
+        population.withheld_cv_sources = _robots_refused_cv_sources(config)
     k = settings.k
     publish_people_total = len(population.published) >= k
     depths = _depths(config, population)
@@ -4248,6 +4338,7 @@ def build_release(
         config=config,
         ipw=ipw_stats,
         judgements=judgements,
+        withheld=_withheld_stats(config, population, k) if settings.withhold_robots_refused_cv else None,
     )
     if plain:
         stats = _plain_stats(stats)

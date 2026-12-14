@@ -38,6 +38,7 @@ from giye.ledger.schemas import (
     CV_SOURCES_FIELDS,
     LINKS_FIELDS,
     MEMBERSHIP_FIELDS,
+    REVIEW_FIELDS,
     SCOPE_FIELDS,
     empty_row,
 )
@@ -2693,3 +2694,94 @@ def test_plain_texts_write_the_deposit_without_rule_ids_or_rule_documents(tmp_pa
     roster = build_release(load(_config(tmp_path, OPEN_ROSTER)), "roster", rng=random.Random(1)).output
     for name in ("roster_facts.csv", "roster_names.csv", "programmes.csv", "editions.csv"):
         assert (output / "open" / name).read_bytes() == (roster / "open" / name).read_bytes()
+
+
+# ROBOTS-WITHHOLD: CV rows read from a stored copy whose source robots.txt now refuses.
+WITHHOLD = PLAIN_TEXTS + "withhold_robots_refused_cv = true\n"
+
+
+def _refuse_cv_demo(tmp_path: Path, detail: str, *, last_status: str = "error", stored: bool = True) -> None:
+    """Give CV-DEMO a stored copy, a latest pull state, and one queued pull failure."""
+    ledger = tmp_path / "data" / "ledger"
+    write_csv(
+        path=ledger / "cv_sources.csv",
+        fields=CV_SOURCES_FIELDS,
+        rows=[
+            empty_row(
+                CV_SOURCES_FIELDS,
+                source_id="CV-DEMO",
+                ledger_id="LED-0001",
+                url=CV_URL,
+                active="true",
+                last_status=last_status,
+                snapshot_path="raw/cv/CV-DEMO/2026-09-01" if stored else "",
+            )
+        ],
+    )
+    write_csv(
+        path=ledger / "review_queue.csv",
+        fields=REVIEW_FIELDS,
+        rows=[
+            empty_row(
+                REVIEW_FIELDS,
+                queue_id="Q1",
+                ledger_id="LED-0001",
+                reason="cv_pull_failed",
+                detail=detail,
+                status="open",
+                created_at="2026-10-05T00:00:00Z",
+            )
+        ],
+    )
+
+
+def _cv_origin_rows(output: Path) -> list[dict[str, str]]:
+    with (output / "request" / "activities.csv").open(encoding="utf-8") as handle:
+        return [row for row in csv.DictReader(handle) if row["origin_type"] == "cv"]
+
+
+def test_withhold_robots_refused_cv_is_a_setting_that_defaults_to_false(tmp_path: Path):
+    assert ReleaseSettings().withhold_robots_refused_cv is False
+    _write_ledger(tmp_path)
+    assert load(_config(tmp_path, WITHHOLD)).release.withhold_robots_refused_cv is True
+
+
+def test_withhold_robots_refused_cv_leaves_out_rows_of_a_refused_stored_copy(tmp_path: Path):
+    _write_ledger(tmp_path)
+    refusal = f"CV-DEMO: RobotsDisallowed: not fetched (disallowed): {CV_URL}"
+    _refuse_cv_demo(tmp_path, refusal)
+    kept = build_release(load(_config(tmp_path, PLAIN_TEXTS)), "kept", rng=random.Random(1)).output
+    assert _cv_origin_rows(kept)
+    withheld = build_release(load(_config(tmp_path, WITHHOLD)), "withheld", rng=random.Random(1)).output
+    assert _cv_origin_rows(withheld) == []
+    stats = json.loads((withheld / "open" / "stats.json").read_text(encoding="utf-8"))
+    assert stats["cv_withheld_robots"] == {"sources": 1, "rows": 15, "people": 15}
+    assert "cv_withheld_robots" not in json.loads((kept / "open" / "stats.json").read_text(encoding="utf-8"))
+    readme = (withheld / "open" / "README.md").read_text(encoding="utf-8")
+    assert "CV rows read from 1 stored CV copies whose address the host's robots.txt now disallows" in readme
+    assert "cv_withheld_robots" in (withheld / "open" / "CODEBOOK.md").read_text(encoding="utf-8")
+    # The open CV tables count no row of the withheld source.
+    with (withheld / "open" / "activity_kind_year.csv").open(encoding="utf-8") as handle:
+        assert all(row["n_rows"] in ("0", "", release.SUPPRESSED) for row in csv.DictReader(handle))
+
+
+@pytest.mark.parametrize(
+    ("detail", "last_status", "stored"),
+    [
+        # An unreachable robots.txt says nothing about the host's rule.
+        (f"CV-DEMO: RobotsRefused: not fetched (unreachable_disallowed): {CV_URL}", "error", True),
+        # A later pull fetched the source again.
+        (f"CV-DEMO: RobotsDisallowed: not fetched (disallowed): {CV_URL}", "unchanged", True),
+        # No stored copy, so no row was read from one.
+        (f"CV-DEMO: RobotsDisallowed: not fetched (disallowed): {CV_URL}", "error", False),
+        # Another failure.
+        ("CV-DEMO: HTTPError: 404", "error", True),
+    ],
+)
+def test_withhold_robots_refused_cv_keeps_rows_the_rule_does_not_name(tmp_path: Path, detail, last_status, stored):
+    _write_ledger(tmp_path)
+    _refuse_cv_demo(tmp_path, detail, last_status=last_status, stored=stored)
+    output = build_release(load(_config(tmp_path, WITHHOLD)), "rule", rng=random.Random(1)).output
+    assert _cv_origin_rows(output)
+    stats = json.loads((output / "open" / "stats.json").read_text(encoding="utf-8"))
+    assert stats["cv_withheld_robots"]["sources"] == 0

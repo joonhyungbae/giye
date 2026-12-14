@@ -195,6 +195,11 @@ class ReleaseSettings:
     ``institutions.csv``. It needs ``open_roster``. Why: a reviewer of the
     data reads the deposit alone, and an id such as K1 or REL-GEO is
     defined only in the software's documents.
+    ``withhold_robots_refused_cv`` (default false) leaves out the CV rows read
+    from a stored CV copy whose source the robots.txt check now refuses (rule
+    ROBOTS-WITHHOLD in docs/RELEASE.md). Why: a copy stored before the check
+    stopped requests, at an address the host disallows, is not used for the
+    rows a release provides.
     """
 
     open_names: bool = False
@@ -202,6 +207,8 @@ class ReleaseSettings:
     open_roster: bool = False
     # True writes the deposit texts for a first-time reader (no rule ids, no copied rule documents).
     plain_texts: bool = False
+    # True leaves out CV rows whose source's latest pull was refused by robots.txt (ROBOTS-WITHHOLD).
+    withhold_robots_refused_cv: bool = False
     pseudonym: str = "per_release"
     pseudonym_secret: Path | None = None
     licence: str = "CC-BY-4.0"
@@ -414,6 +421,7 @@ RELEASE_KEYS = frozenset(
         "open_names",
         "open_roster",
         "plain_texts",
+        "withhold_robots_refused_cv",
         "pseudonym",
         "pseudonym_secret",
         "licence",
@@ -674,6 +682,7 @@ def _release_settings(root: Path, table: dict, publish_site_url: str) -> Release
         open_names=_release_flag(table, "open_names", False),
         open_roster=_release_flag(table, "open_roster", False),
         plain_texts=_release_flag(table, "plain_texts", False),
+        withhold_robots_refused_cv=_release_flag(table, "withhold_robots_refused_cv", False),
         pseudonym=pseudonym,
         pseudonym_secret=secret,
         licence=licence.strip(),
