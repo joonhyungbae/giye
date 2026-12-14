@@ -703,11 +703,15 @@ def hide_person(ledger: Ledger, gy_id: str, *, reason: str) -> None:
 
 
 def unhide_person(ledger: Ledger, gy_id: str) -> None:
-    """Clear ``HIDDEN_BY_REQUEST`` so the next publish includes the page again."""
+    """Clear ``HIDDEN_BY_REQUEST``, or a WITHDRAW-HOLD ``HELD_SAME_NAME``, so the next publish includes the page.
+
+    A held row is released this way when the author judged that it names
+    someone other than the hidden record.
+    """
     artists = ledger.read("artists")
     row = _person(artists, gy_id, gy_only=True)
-    if row.get("status") != "HIDDEN_BY_REQUEST":
-        raise GiyeError(f"{row.get('gy_id')} is not hidden")
+    if row.get("status") not in ("HIDDEN_BY_REQUEST", "HELD_SAME_NAME"):
+        raise GiyeError(f"{row.get('gy_id')} is not hidden or held")
     row["status"] = "PUBLISHED" if row.get("cv_link_ok") == "yes" else "STAGED"
     ledger.write("artists", artists, task="unhide")
 

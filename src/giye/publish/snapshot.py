@@ -385,12 +385,14 @@ def _publishable_people(artists_in: list[dict], published: set[str]) -> list[dic
 def _stubs(artists_in: list[dict], published_ids: set[str]) -> dict[str, str]:
     """A ``gy_id`` that is not a page: hidden by request, otherwise withdrawn.
 
-    The URL stays. The page has no name and no records.
+    The URL stays. The page has no name and no records. A row held by
+    WITHDRAW-HOLD (``HELD_SAME_NAME``) gets no stub: it was never a page, and
+    a stub would mark it hidden or withdrawn before the author decided.
     """
     return {
         artist["gy_id"]: "HIDDEN_BY_REQUEST" if artist.get("status") == "HIDDEN_BY_REQUEST" else "WITHDRAWN"
         for artist in artists_in
-        if artist.get("gy_id") and artist["gy_id"] not in published_ids
+        if artist.get("gy_id") and artist["gy_id"] not in published_ids and artist.get("status") != "HELD_SAME_NAME"
     }
 
 

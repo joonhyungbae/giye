@@ -52,6 +52,12 @@ _MERGE_RULE = re.compile(r"(?:X1\+)?E[1-4]|H")
 # nameless tombstone, and no merge may touch a row that carries it.
 HIDDEN = "HIDDEN_BY_REQUEST"
 
+# WITHDRAW-HOLD: the status of a new roster person whose name is the name of a
+# record hidden by request. Publish leaves the row out and writes no page for
+# it until the author decides: ``giye hide`` when it is the same person,
+# ``giye unhide`` when it is someone else.
+HELD = "HELD_SAME_NAME"
+
 
 class HiddenRecordError(GiyeError):
     """A merge named a record hidden by request.
@@ -697,6 +703,7 @@ def _attach_one_roster_row(
     stored_ko, stored_en = _stored_name(raw_ko, raw_en)
     attached = bool(decision.ledger_id and decision.ledger_id in state.by_id)
     before: dict[str, str] = {}
+    held = False
     if attached:
         before = dict(state.by_id[decision.ledger_id or ""])
         artist, rule = _fill_attached_artist(ledger, state, decision, raw_ko, stored_en, source_url)
@@ -704,6 +711,7 @@ def _attach_one_roster_row(
     else:
         artist, rule = _insert_roster_artist(ledger, state, stored_ko, stored_en, aliases, source_url, collected)
         state.created.add(artist["ledger_id"])
+        held = _hold_same_name_as_hidden(ledger, frame, artist, raw_ko, raw_en, aliases, state)
     _note_roster_identity(artist, identity)
     _stamp_roster_person(artist, row, created=artist["ledger_id"] in state.created)
     # An unchanged person keeps its timestamp, so a re-run does not look like an edit.
@@ -719,7 +727,63 @@ def _attach_one_roster_row(
     added_review = _queue_possible_same_person(
         ledger, frame, lid, raw_ko, raw_en, stored_ko, decision, attached, state
     )
+    if not attached and held:
+        added_review = True
     return lid, rule, added_link, added_review
+
+
+def _hold_same_name_as_hidden(
+    ledger: Ledger,
+    frame: str,
+    artist: dict[str, str],
+    raw_ko: str,
+    raw_en: str,
+    aliases: str,
+    state: _RosterState,
+) -> bool:
+    """WITHDRAW-HOLD: hold a new person who shares a name key with a record hidden by request.
+
+    A roster row that no A-rule joins to the hidden record becomes a new
+    person, and that person would be published. When the new row shares a
+    name key (``giye.resolve.attach.name_keys``: the Korean name, the English
+    name or an alias) with a record whose status is ``HIDDEN_BY_REQUEST``, the
+    new row gets status ``HELD_SAME_NAME`` and a ``same_name_as_hidden`` review
+    item. Why: a person who asked to be taken down should not return under a
+    new id because a later roster spells them the same way; a namesake is
+    still a different person, so the row is held for the author's decision and
+    not deleted. Returns whether an item was queued.
+    """
+    from giye.resolve.attach import name_keys
+
+    keys = name_keys(raw_ko, raw_en, aliases)
+    hidden = sorted(
+        row["ledger_id"]
+        for row in state.artists
+        if row.get("status") == HIDDEN
+        and row["ledger_id"] != artist["ledger_id"]
+        and keys & name_keys(row.get("name_ko") or "", row.get("name_en") or "", row.get("aliases") or "")
+    )
+    if not hidden:
+        return False
+    artist["status"] = HELD
+    lid = artist["ledger_id"]
+    detail = f"{frame}: shares a name with a record hidden by request ({', '.join(hidden)})"
+    key = (lid, "same_name_as_hidden", detail)
+    if key in state.open_review:
+        return False
+    state.review.append(
+        empty_row(
+            ledger.fields("review_queue"),
+            queue_id=str(uuid.uuid4()),
+            ledger_id=lid,
+            reason="same_name_as_hidden",
+            detail=detail,
+            status="open",
+            created_at=state.stamp,
+        )
+    )
+    state.open_review.add(key)
+    return True
 
 
 def _follow_split(decision: Any, frame: str, state: _RosterState) -> Any:

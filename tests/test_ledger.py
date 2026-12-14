@@ -921,3 +921,52 @@ def test_lock_holds_when_the_lock_file_is_replaced(tmp_path: Path):
     finally:
         holder.kill()
         holder.wait()
+
+
+def test_withdraw_hold_keeps_a_new_namesake_of_a_hidden_person_unpublished(tmp_path: Path):
+    """WITHDRAW-HOLD: a later roster that spells a hidden person's name gives a held row, not a published one."""
+    from giye.resolve.decide import hide_person, unhide_person
+
+    ledger = _ledger(tmp_path)
+    ledger.apply_roster("EXAMPLE-RESIDENCY-2019", [_roster_row()], task="collect")
+    first = ledger.read("artists")[0]
+    hide_person(ledger, first["gy_id"], reason="request 1")
+    # Another programme lists the same name. No A-rule joins it to the hidden record.
+    ledger.apply_roster("EXAMPLE-AWARD-2021", [_roster_row(year="2021")], task="collect")
+    rows = {row["ledger_id"]: row for row in ledger.read("artists")}
+    assert len(rows) == 2
+    new = next(row for lid, row in rows.items() if lid != first["ledger_id"])
+    assert new["status"] == "HELD_SAME_NAME"
+    assert rows[first["ledger_id"]]["status"] == "HIDDEN_BY_REQUEST"
+    items = [r for r in ledger.read("review_queue") if r["reason"] == "same_name_as_hidden"]
+    assert [(r["ledger_id"], r["status"]) for r in items] == [(new["ledger_id"], "open")]
+    assert first["ledger_id"] in items[0]["detail"]
+    # A re-run queues no second item.
+    ledger.apply_roster("EXAMPLE-AWARD-2021", [_roster_row(year="2021")], task="collect")
+    assert len([r for r in ledger.read("review_queue") if r["reason"] == "same_name_as_hidden"]) == 1
+    # The author judged them different people: unhide releases the hold.
+    unhide_person(ledger, new["gy_id"])
+    assert {row["ledger_id"]: row for row in ledger.read("artists")}[new["ledger_id"]]["status"] == "STAGED"
+
+
+def test_withdraw_hold_leaves_a_new_person_alone_when_no_hidden_record_shares_the_name(tmp_path: Path):
+    ledger = _ledger(tmp_path)
+    ledger.apply_roster("EXAMPLE-RESIDENCY-2019", [_roster_row()], task="collect")
+    first = ledger.read("artists")[0]
+    from giye.resolve.decide import hide_person
+
+    hide_person(ledger, first["gy_id"], reason="request 1")
+    ledger.apply_roster("EXAMPLE-AWARD-2021", [_roster_row(name_ko="박바다", year="2021")], task="collect")
+    new = next(row for row in ledger.read("artists") if row["ledger_id"] != first["ledger_id"])
+    assert new["status"] == "STAGED"
+    assert not [r for r in ledger.read("review_queue") if r["reason"] == "same_name_as_hidden"]
+
+
+def test_withdraw_hold_row_gets_no_tombstone_page():
+    from giye.publish.snapshot import _stubs
+
+    artists = [
+        {"ledger_id": "L1", "gy_id": "GY-000001", "status": "HIDDEN_BY_REQUEST"},
+        {"ledger_id": "L2", "gy_id": "GY-000002", "status": "HELD_SAME_NAME"},
+    ]
+    assert _stubs(artists, set()) == {"GY-000001": "HIDDEN_BY_REQUEST"}
