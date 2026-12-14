@@ -46,7 +46,9 @@ report. Do not decide it yourself.
 
 ## Ethics and release (author decisions, 2026-10-10; do not reopen)
 - **No ethics-committee (IRB) review is sought.** Giye recruits no participants and contacts no one; it uses only
-  information that programmes and artists published themselves. Do not propose an IRB application, an exemption
+  published information: what programmes announced, and what artists or the galleries and institutions that
+  present them published to present their work (author, 2026-12-14: a CV on a gallery or institution page is
+  promotional material and is used like a CV on the artist's own site). Do not propose an IRB application, an exemption
   request, or ask about it again; the author decided this after checking the target journal's rules and precedents.
 - Because there is no IRB confirmation, never write "exempt", "exemption" or "approved by an ethics committee" in a
   paper, a data card or the site. State the facts instead: no recruited participants; published information only;
