@@ -153,6 +153,48 @@ Latin-only personal names: 21 joins of two Latin-only personal names were made
 before the restriction of 2026-10-05 (no join on the name alone). The author
 judged all 21; each was the same person.
 
+## Recall of the reference extraction (three extractors pooled)
+
+The 97.3% above is a precision: it says how many extracted rows match their
+CV line. It does not say how many CV lines the extraction missed. A full
+hand reading of the CVs was not made. Recall was estimated by pooling three
+extractors on the same CVs (design of 2026-10-05):
+
+- Extractors: the reference extraction (Claude Opus 5.5 in Claude Code), and
+  two local models that ran the package prompt (`qwen3.5:27b` and
+  `gemma4:26b`, 8,000-character chunks, temperature 0).
+- CVs: every sixth CV by size (21), without the largest (140 KB, whose 2,852
+  disputed events would dominate a proportional sample). 20 CVs remain. They
+  were chosen by size, not at random.
+- Events: within a CV, rows of the three extractors with the same year and a
+  normalised title similarity of at least 0.8 form one event, with at most one
+  row per extractor. An event all three produced is `agreed`; any other is
+  `disputed`.
+- Sample: 300 disputed and 50 agreed events, allocated to the CVs in
+  proportion to their counts (largest remainder) and drawn with seed 20261005.
+- Judging: one coder, the author. The sheet showed one row of the event beside
+  the CV text, without the names of the extractors that produced it. The coder
+  had built the comparison, and the judgement is treated as unblinded.
+- Labels: `correct` 232; `wrong year` 19, `not in source` 21 and `fragment` 11
+  count as false; `other` 59 and `cannot tell` 8 are left out and their cell is
+  reweighted over the judged items. Of the agreed events judged, 46 of 47 were
+  correct.
+- Estimates: each judged event stands for N/n events of its cell (CV by
+  stratum). Intervals are 95% bootstrap intervals, 2,000 resamples of items
+  within cells.
+
+| Extractor | Precision (95% CI) | Recall against the pool (95% CI) |
+|---|---|---|
+| Reference (Claude Opus 5.5) | 97.7% (97.5–97.8%) | 72.9% (69.8–76.4%) |
+| `qwen3.5:27b` | 88.8% (86.4–91.0%) | 80.2% (77.0–83.6%) |
+| `gemma4:26b` | 90.1% (88.3–92.6%) | 75.9% (72.1–79.2%) |
+
+Recall is measured against the pool: the true events that at least one of the
+three extractors produced. An event that none of them produced is not in the
+pool, so each figure is an upper bound on that extractor's recall over all the
+events a CV lists. The 97.7% and the 97.3% are two samples of the same
+extraction.
+
 ## Comparison with a probabilistic linker (Splink)
 
 `python -m giye.audit splink` (module `giye.audit.linker`) fixes the model so
@@ -206,6 +248,7 @@ path. Run them against the ledger as it stood when the figure was measured
 | Institution merges | `python -m giye.audit sample venues --config giye.toml --n 85 --seed S --out venues.csv` (70 for the refined rules) | `score venues.csv --kind venues` |
 | Splink pairs on the name alone (131) | `python -m giye.audit splink --config giye.toml --out splink.csv` | the `name_only` stratum; `score splink.csv --kind splink` gives the coder's same-person share |
 | Latin-only joins (21) | no command | a census of joins made before 2026-10-05; the current A2 no longer makes them |
+| Extraction comparison (350 events from 20 CVs) | no command | drawn and scored by scripts kept with the reference archive; the outputs of the two local models and the coder's labels are not part of the package |
 
 `S` is the seed recorded on each sheet's `seed` column. The sheets behind
 the reported person-merge, A2 and Splink figures were drawn by scripts
