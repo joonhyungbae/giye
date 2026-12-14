@@ -438,6 +438,8 @@ def test_fictitious_release_suppresses_small_cells_and_keeps_identifiers_out(tmp
     alpha = next(row for row in programmes if row["code"] == "EXAMPLE-ALPHA")
     assert alpha["eligibility"] == "included"
     assert "open call" in alpha["access_mode"]
+    # No translation in this registry: the English cell is there and empty.
+    assert alpha["access_mode_en"] == ""
     assert "Example Institute" in alpha["operators"]
     assert "organiser" in alpha["operators"]
 
@@ -456,6 +458,8 @@ def test_fictitious_release_suppresses_small_cells_and_keeps_identifiers_out(tmp
     institutions = _rows(output / "open" / "institutions.csv")
     assert [row["venue_id"] for row in institutions] == ["VEN-BIG"]
     assert institutions[0]["n_artists"] == "10"
+    # The region tag is kept as stored and repeated in English beside it.
+    assert (institutions[0]["kr_region"], institutions[0]["kr_region_en"]) == ("서울", "Seoul")
 
     people = _rows(output / "request" / "people.csv")
     activities = _rows(output / "request" / "activities.csv")
@@ -472,6 +476,7 @@ def test_fictitious_release_suppresses_small_cells_and_keeps_identifiers_out(tmp
     assert all(row["pseudonym"].startswith("ps") for row in people)
     assert {row["team"] for row in people} == {"0", "1"}
     assert all(row["activity_channel"] == "activity" for row in activities)
+    assert {(row["venue_region"], row["venue_region_en"]) for row in activities} == {("서울", "Seoul"), ("", "")}
     assert "education" not in {row["activity_kind"] for row in activities}
     assert "VEN-SMALL" not in {row["venue_id"] for row in activities}
     assert "VEN-SMALL" not in {row["funder_id"] for row in activities}
@@ -1653,6 +1658,9 @@ def test_codebook_defines_the_coded_values(tmp_path: Path):
         # Every tag the gazetteer writes is defined.
         assert all(tag in lines[key] for tag in KR_REGION.values())
     assert "kept in the language it was recorded in" in lines[("open/programmes.csv", "access_mode")]
+    assert "English translation of access_mode" in lines[("open/programmes.csv", "access_mode_en")]
+    for key in (("open/institutions.csv", "kr_region_en"), ("request/activities.csv", "venue_region_en")):
+        assert "in English" in lines[key] and "other for other Korean regions" in lines[key]
     assert "Empty when the registry records no operator" in lines[("open/programmes.csv", "operators")]
     assert "A team that a roster lists under one name is one entry." in lines[("request/people.csv", "team")]
     staff = lines[("request/roster_facts.csv", "staff")]
@@ -1767,6 +1775,14 @@ def _write_registry_ledger(tmp_path: Path) -> Path:
     return config_path
 
 
+def test_region_tags_have_an_english_value_and_an_unknown_tag_stops_the_build():
+    # Every tag the gazetteer writes, the fallback tag and the empty cell have an English value.
+    assert [release._region_en(tag) for tag in ("서울", "부산", "기타", "")] == ["Seoul", "Busan", "other", ""]
+    assert all(release._region_en(tag) for tag in KR_REGION.values())
+    with pytest.raises(ReleaseError):
+        release._region_en("제주")
+
+
 def test_programme_verdicts_list_every_registry_entry_with_reasons_and_no_notes(tmp_path: Path):
     config_path = _write_registry_ledger(tmp_path)
     output = build_release(load(config_path), "verdicts", rng=random.Random(1)).output
@@ -1802,6 +1818,10 @@ def test_programme_verdicts_list_every_registry_entry_with_reasons_and_no_notes(
     assert alpha["f2_cohort_en"] == "Translated cohort of Alpha."
     assert alpha["f3_korea_en"] == "Translated territory of Alpha."
     assert alpha["f5_period_en"] == "Translated period of Alpha."
+    # The cohort sentence and its translation are also the programme table's access_mode pair.
+    programme = next(row for row in _rows(output / "open" / "programmes.csv") if row["code"] == "EXAMPLE-ALPHA")
+    assert programme["access_mode"] == alpha["f2_cohort"]
+    assert programme["access_mode_en"] == "Translated cohort of Alpha."
     # A frame without them still loads and has empty cells.
     for row in (beta, skip, gamma):
         assert [row[f"{column}_en"] for column in ("f1_purpose", "f2_cohort", "f3_korea", "f4_roster", "f5_period")] == [""] * 5

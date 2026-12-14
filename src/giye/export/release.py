@@ -848,6 +848,7 @@ def _programmes(population: _Population, config: Config) -> tuple[list[str], lis
         "name_en",
         "years_covered",
         "access_mode",
+        "access_mode_en",
         "eligibility",
         "source_url",
         "operators",
@@ -866,6 +867,8 @@ def _programmes(population: _Population, config: Config) -> tuple[list[str], lis
                 "name_en": frame.name_en,  # type: ignore[attr-defined]
                 "years_covered": frame.years_covered,  # type: ignore[attr-defined]
                 "access_mode": " ".join((frame.eligibility.f2_cohort or "").split()),  # type: ignore[attr-defined]
+                # The registry's own translation of that sentence; empty when it holds none.
+                "access_mode_en": " ".join((frame.eligibility.f2_cohort_en or "").split()),  # type: ignore[attr-defined]
                 "eligibility": frame.eligibility.decision,  # type: ignore[attr-defined]
                 "source_url": _programme_source(frame, code, config),
                 "operators": " | ".join(credits),
@@ -1355,7 +1358,7 @@ def _institutions(config: Config, k: int) -> tuple[list[str], list[dict[str, str
     path = config.processed / "venues.csv"
     if not path.is_file():
         raise ReleaseError(f"processed venues not found ({path}); run giye normalize")
-    fields = ["venue_id", "name", "aliases", "kind", "city", "country", "kr_region", "n_artists", "rules"]
+    fields = ["venue_id", "name", "aliases", "kind", "city", "country", "kr_region", "kr_region_en", "n_artists", "rules"]
     rows = []
     kept: set[str] = set()
     for row in read_csv(path):
@@ -1376,6 +1379,7 @@ def _institutions(config: Config, k: int) -> tuple[list[str], list[dict[str, str
                 "city": row.get("city") or "",
                 "country": row.get("country") or "",
                 "kr_region": row.get("kr_region") or "",
+                "kr_region_en": _region_en(row.get("kr_region") or ""),
                 "n_artists": str(rounded if not (n_artists > 0 and rounded == 0) else SUPPRESSED),
                 "rules": row.get("rules") or "",
             }
@@ -1513,6 +1517,7 @@ def _request_activities(
                 "venue_id": venue_id if venue_id in institutions else "",
                 "venue_country": (row.get("venue_country") or "").strip(),
                 "venue_region": row.get("venue_region") or "",
+                "venue_region_en": _region_en(row.get("venue_region") or ""),
                 "venue_kind": row.get("venue_kind") or "",
                 "funder_id": funder_id if funder_id in institutions else "",
                 "event_link": event_link,
@@ -1668,6 +1673,8 @@ def _structural(column: str, value: str, *, frame_codes: set[str], venue_ids: se
         return bool(re.fullmatch(r"[A-Z]{2}", value))
     if column == "venue_region":
         return value in regions
+    if column == "venue_region_en":
+        return value in {_region_en(region) for region in regions}
     if column in {"venue_id", "funder_id"}:
         return value in venue_ids
     if column == "venue_kind":
@@ -1758,7 +1765,7 @@ def _open_cv_leaks(
     row. The columns that may hold such a string are the venue name and the
     programme's own name and F2 sentence.
     """
-    allowed_name_columns = {"name", "aliases", "name_ko", "name_en", "operators", "access_mode", "rules", "city"}
+    allowed_name_columns = {"name", "aliases", "name_ko", "name_en", "operators", "access_mode", "access_mode_en", "rules", "city"}
     reasons = []
     for filename, (columns, rows) in tables.items():
         own = _OPEN_OWN_VALUE_COLUMNS.get(filename, frozenset())
@@ -1788,6 +1795,7 @@ def _open_cv_leaks(
                     "venue_country",
                     "eligibility",
                     "kr_region",
+                    "kr_region_en",
                     "years_covered",
                     "n_people",
                     "n_rows",
@@ -2588,6 +2596,28 @@ _KR_REGION_EN = {
     "광주": "Gwangju",
     "대전": "Daejeon",
 }
+# The tag the gazetteer writes for a Korean place outside the named regions, and its English value.
+_KR_REGION_OTHER = "기타"
+_KR_REGION_OTHER_EN = "other"
+
+
+def _region_en(tag: str) -> str:
+    """English value of a region tag, for the ``_en`` column beside it.
+
+    The data column keeps the tag the register stores (Korean), and a reader
+    without Korean needs the same value in English in the row itself, not only
+    in the codebook. An empty tag stays empty. A tag without an English name
+    stops the build, the same rule as the codebook's list of values.
+    """
+    if not tag:
+        return ""
+    if tag == _KR_REGION_OTHER:
+        return _KR_REGION_OTHER_EN
+    if tag not in _KR_REGION_EN:
+        raise ReleaseError(f"no English name for the region tag {tag}")
+    return _KR_REGION_EN[tag]
+
+
 # The share cell of every summary table, after what the percent is of.
 _SHARE_FROM_ROUNDED = "Computed from the rounded counts, so it does not reveal an exact total."
 
@@ -2605,7 +2635,7 @@ def _region_values() -> str:
         if tag not in _KR_REGION_EN:
             raise ReleaseError(f"CODEBOOK.md has no English name for the region tag {tag}")
         parts.append(f"{tag} {_KR_REGION_EN[tag]}")
-    parts.append("기타 other Korean regions")
+    parts.append(f"{_KR_REGION_OTHER} other Korean regions")
     return ", ".join(parts)
 
 
@@ -2686,6 +2716,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/programmes.csv", "name_en", "string", "frames.yml", "Programme name as recorded."),
         ("open/programmes.csv", "years_covered", "string", "frames.yml", "The frame's years_covered text, not a computed min–max."),
         ("open/programmes.csv", "access_mode", "string", "F2", "The recorded f2_cohort sentence, kept in the language it was recorded in. Not reclassified into a code."),
+        ("open/programmes.csv", "access_mode_en", "string", "F2", "English translation of access_mode. A translation, not the record. Empty when the registry holds no translation."),
         (
             "open/programmes.csv",
             "eligibility",
@@ -2732,6 +2763,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/institutions.csv", "city", "string", "V1", "City, when the entity has one."),
         ("open/institutions.csv", "country", "string", "V1", "Country code, when the entity has one."),
         ("open/institutions.csv", "kr_region", "string", "G1–G6", f"Korean region of the entity. Empty when it has none or is outside Korea. Values: {regions}."),
+        ("open/institutions.csv", "kr_region_en", "string", "G1–G6", f"The value of kr_region in English: the English name of the region, or {_KR_REGION_OTHER_EN} for other Korean regions. Empty when kr_region is empty."),
         ("open/institutions.csv", "n_artists", "string", "D4", "Distinct people with any recorded line that names the institution, whether or not the line is released (education and employment lines count), rounded to 5. The threshold uses the unrounded count."),
         ("open/institutions.csv", "rules", "string", "V1–V12, G7–G13", "Rule ids that built the entity, as venues.csv records them."),
         *_verdict_codebook_rows(),
@@ -2788,6 +2820,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("request/activities.csv", "venue_id", "string", "P3, D1", "Empty unless the venue is in institutions.csv."),
         ("request/activities.csv", "venue_country", "string", "V1", "Country code, or empty."),
         ("request/activities.csv", "venue_region", "string", "G1–G6", f"Korean region of the venue, or empty. Values: {regions}."),
+        ("request/activities.csv", "venue_region_en", "string", "G1–G6", f"The value of venue_region in English: the English name of the region, or {_KR_REGION_OTHER_EN} for other Korean regions. Empty when venue_region is empty."),
         ("request/activities.csv", "venue_kind", "string", "P3", "What the venue text of the line names (rule V3): institution, funder, online, place_only (only a place), title_only (only a work title), unclassified (text the rules could not classify) or empty (no venue text)."),
         ("request/activities.csv", "funder_id", "string", "P3, D1", "Empty unless that funder entity is in institutions.csv."),
         ("request/activities.csv", "event_link", "string", "P4", "Frame or edition code, or empty. Not a URL."),
@@ -3298,6 +3331,7 @@ def build_release(
         "venue_id",
         "venue_country",
         "venue_region",
+        "venue_region_en",
         "venue_kind",
         "funder_id",
         "event_link",

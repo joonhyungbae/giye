@@ -273,8 +273,10 @@ do not meet the purpose criterion F1 while the other criteria are met;
 published, and marked so analyses can treat it separately); `kr_region`
 (`institutions.csv`) and `venue_region` (`request/activities.csv`) list the
 region tags of `giye.normalize.gazetteer.KR_REGION` with their English names
-and `기타` for other Korean regions; `access_mode` is kept in the language it
-was recorded in; `operators` is empty when the registry records none; `team`
+and `기타` for other Korean regions, and the column beside each (`kr_region_en`,
+`venue_region_en`) holds the same value in English (`other` for `기타`);
+`access_mode` is kept in the language it was recorded in, with the registry's
+translation of that sentence in `access_mode_en`; `operators` is empty when the registry records none; `team`
 says a team that a roster lists under one name is one entry. A region tag
 without an English name in the builder stops the build.
 
