@@ -2667,8 +2667,8 @@ collection date.
 No participants were recruited and nobody was contacted. The rows are
 published information: roster pages, catalogues, press releases, and CVs
 published online by the person or, for some, by a gallery or institution
-that presents them. robots.txt is
-respected. Platforms whose terms forbid collection are not fetched. A fact
+that presents them. The software checks robots.txt before every request
+and sends none that it disallows. Platforms whose terms forbid collection are not fetched. A fact
 without a source URL and a collection date is not published.
 
 ## Files
