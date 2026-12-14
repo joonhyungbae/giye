@@ -2288,7 +2288,7 @@ def test_open_roster_writes_the_roster_files_to_open_and_the_cv_files_to_request
 
     manifest = json.loads((output / "open" / "MANIFEST.json").read_text(encoding="utf-8"))
     assert (output / "request" / "MANIFEST.json").read_bytes() == (output / "open" / "MANIFEST.json").read_bytes()
-    assert manifest["open_roster"] is True and manifest["open_names"] is False
+    assert manifest["open_roster"] is True and "open_names" not in manifest
     assert manifest["files"]["open/roster_facts.csv"]["rows"] == 15
     assert manifest["counts"]["open/roster_names.csv"] == 15
     digest = hashlib.sha256((output / "open" / "roster_facts.csv").read_bytes()).hexdigest()

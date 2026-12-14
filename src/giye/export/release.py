@@ -3496,7 +3496,8 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
             "which name, with the source page and the collection date, as the programmes announced it. "
             "Summary tables cover first entry, activity kind, country of activity and how "
             "complete each record is. Counts taken from the roster files are exact. In the tables that count "
-            f"CV rows or records, cells under {settings.k} people are removed and counts are rounded to five. "
+            f"CV rows or records, a count of fewer than {settings.k} people is replaced by the word 'suppressed' and "
+            "counts are rounded to five. "
             f"Institutions that the records of at least {settings.k} people name are included. The record also lists every programme "
             "that was examined, with the recorded decision and the reasons against the five eligibility criteria, each "
             "roster edition with its size, and how many people entered two programmes. "
@@ -3507,7 +3508,8 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
         holds = (
             "Programme, institution and summary tables for programmes in the Korean media-art "
             "field. Summary tables cover first entry, activity kind, country of activity and how "
-            "complete each record is, after cells under 10 people are removed and counts are rounded to five. "
+            "complete each record is. A count of fewer than 10 people is replaced by the word 'suppressed' and "
+            "counts are rounded to five. "
             "Institutions that the records of at least 10 people name are included. The record also lists every programme "
             "that was examined, with the recorded decision and the reasons against the five eligibility criteria, each "
             "roster edition with its rounded size, and how many people entered two programmes. "
@@ -3527,8 +3529,8 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
             + " "
             + _rights_rest(settings).split(";")[0]
             + ". CV lines were read into dated activity rows by a large language model "
-            "(Claude, Anthropic); normalisation rules were reviewed by AI agents and judged by "
-            "the author before use."
+            "(Claude, Anthropic). AI agents recomputed the effect of each normalisation rule on the "
+            "register, and the author judged the output before the rule was used."
         ),
         "keywords": ["Korean media art", "register", "cultural programmes", "provenance"],
         "license": _open_licence(settings).zenodo,
@@ -3881,7 +3883,8 @@ def build_release(
             "rule_ids": list(RULE_IDS),
             "k": k,
             "licence": settings.licence,
-            "open_names": settings.open_names,
+            # ``open_names`` is not written: it is always false (true stops the build), and beside
+            # ``open_roster: true`` it read as if the name file were withheld.
             "open_roster": open_roster,
             "pseudonym": settings.pseudonym,
             "commercial_use": settings.commercial_use,
