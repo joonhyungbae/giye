@@ -2628,3 +2628,68 @@ def test_open_roster_build_passes_with_the_rule_documents_of_this_checkout(tmp_p
     texts = {name: (ROOT / "docs" / name).read_text(encoding="utf-8") for name in release.RULE_DOCUMENTS}
     assert open_person_level_leaks({}, texts, open_roster=True) == []
     assert "open_roster" in texts["RELEASE.md"]
+
+
+# ---- [release] plain_texts: deposit texts for a reader who has only the deposit ----
+
+PLAIN_TEXTS = OPEN_ROSTER + "plain_texts = true\n"
+RULE_DOCUMENT_NAMES = ("RULES.md", "CAREER.md", "EXPLORE.md", "RELEASE.md", "EVALUATION.md")
+
+
+def test_plain_texts_is_a_setting_that_defaults_to_false_and_needs_the_open_roster(tmp_path: Path):
+    assert ReleaseSettings().plain_texts is False
+    assert load(_config(tmp_path)).release.plain_texts is False
+    assert load(ROOT / "deploy" / "giye.production.toml").release.plain_texts is True
+    _write_ledger(tmp_path)
+    request_only = PLAIN_TEXTS.replace("open_roster = true\n", "")
+    with pytest.raises(release.ReleaseError, match="plain_texts needs open_roster"):
+        build_release(load(_config(tmp_path, request_only)), "plain", rng=random.Random(1))
+
+
+def test_plain_text_problems_names_rule_ids_and_internal_words():
+    assert release.plain_text_problems({"a": "rule K1 and REL-GEO, frames.yml"}) == [
+        "a: K1",
+        "a: REL-GEO",
+        "a: frames.yml",
+    ]
+    # A column name that holds the word is not an internal word in a sentence.
+    assert release.plain_text_problems({"a": "`frame_code` is the edition code; F1 to F5 are the criteria."}) == []
+
+
+def test_plain_texts_write_the_deposit_without_rule_ids_or_rule_documents(tmp_path: Path):
+    _write_ledger(tmp_path)
+    output = build_release(load(_config(tmp_path, PLAIN_TEXTS)), "plain", rng=random.Random(1)).output
+    for name in RULE_DOCUMENT_NAMES:
+        assert not (output / "open" / name).exists()
+    # The institution list has no column of rule ids.
+    with (output / "open" / "institutions.csv").open(encoding="utf-8") as handle:
+        assert "rules" not in next(csv.reader(handle))
+    manifest = json.loads((output / "open" / "MANIFEST.json").read_text(encoding="utf-8"))
+    assert "rule_ids" not in manifest
+    assert manifest["note"].startswith("sha256 covers every file")
+    texts = {
+        "open/README.md": (output / "open" / "README.md").read_text(encoding="utf-8"),
+        "open/CODEBOOK.md": (output / "open" / "CODEBOOK.md").read_text(encoding="utf-8"),
+        "open/stats.json": (output / "open" / "stats.json").read_text(encoding="utf-8"),
+        "request/README.md": (output / "request" / "README.md").read_text(encoding="utf-8"),
+        "request/CODEBOOK.md": (output / "request" / "CODEBOOK.md").read_text(encoding="utf-8"),
+        "manifest note": manifest["note"],
+        "description": json.loads((output / "zenodo" / "open.zenodo.json").read_text(encoding="utf-8"))["description"],
+    }
+    assert release.plain_text_problems(texts) == []
+    # The five criteria are stated in the README, and the codebook table has no rule column.
+    assert all(f"- F{n} (" in texts["open/README.md"] for n in range(1, 6))
+    assert "| File | Column | Type | Meaning |" in texts["open/CODEBOOK.md"]
+    assert "| Rule |" not in texts["open/CODEBOOK.md"]
+    assert texts["description"].startswith("<p>")
+    # Every column of every written CSV is in the codebook.
+    codebook = texts["open/CODEBOOK.md"]
+    for tier in ("open", "request"):
+        for path in sorted((output / tier).glob("*.csv")):
+            with path.open(encoding="utf-8") as handle:
+                for column in next(csv.reader(handle)):
+                    assert f"| `{tier}/{path.name}` | `{column}` |" in codebook, (path.name, column)
+    # Outside the texts the deposit is the open-roster deposit.
+    roster = build_release(load(_config(tmp_path, OPEN_ROSTER)), "roster", rng=random.Random(1)).output
+    for name in ("roster_facts.csv", "roster_names.csv", "programmes.csv", "editions.csv"):
+        assert (output / "open" / name).read_bytes() == (roster / "open" / name).read_bytes()

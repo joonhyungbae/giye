@@ -188,11 +188,20 @@ class ReleaseSettings:
     to them (section "Distribution"), and the stated reason for the licence
     (section "Rights, licence and credits"). Empty writes nothing: the
     package has no default text for either.
+    ``plain_texts`` (default false) writes the deposit's texts for a reader
+    who has neither the software nor its documents: no copies of the rule
+    documents, no rule ids in the README, codebook, ``stats.json``,
+    ``MANIFEST.json`` or deposit metadata, and no ``rules`` column in
+    ``institutions.csv``. It needs ``open_roster``. Why: a reviewer of the
+    data reads the deposit alone, and an id such as K1 or REL-GEO is
+    defined only in the software's documents.
     """
 
     open_names: bool = False
     # True writes roster_facts.csv and roster_names.csv to open/ (docs/RELEASE.md, REL-GEO).
     open_roster: bool = False
+    # True writes the deposit texts for a first-time reader (no rule ids, no copied rule documents).
+    plain_texts: bool = False
     pseudonym: str = "per_release"
     pseudonym_secret: Path | None = None
     licence: str = "CC-BY-4.0"
@@ -404,6 +413,7 @@ RELEASE_KEYS = frozenset(
     {
         "open_names",
         "open_roster",
+        "plain_texts",
         "pseudonym",
         "pseudonym_secret",
         "licence",
@@ -663,6 +673,7 @@ def _release_settings(root: Path, table: dict, publish_site_url: str) -> Release
     return ReleaseSettings(
         open_names=_release_flag(table, "open_names", False),
         open_roster=_release_flag(table, "open_roster", False),
+        plain_texts=_release_flag(table, "plain_texts", False),
         pseudonym=pseudonym,
         pseudonym_secret=secret,
         licence=licence.strip(),

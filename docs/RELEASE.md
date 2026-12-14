@@ -163,6 +163,18 @@ repository when only `repository_url` is set, and at the path `docs/RULES.md`
 otherwise. When rule documents were copied into `open/`, the codebook names
 those copies first and the permalink after them.
 
+### Plain texts
+
+`[release] plain_texts = true` (it needs `open_roster = true`) writes the deposit for a reader who has
+only the deposit. The README states the five admission criteria in words; the codebook has no rule
+column and defines every column without rule ids; `stats.json` leaves out the `rules` key of each
+judgement and the codebook lists its keys; `MANIFEST.json` has no `rule_ids`; `institutions.csv` has no
+`rules` column; the rule documents below are not copied; and the deposit description on the repository
+is written in paragraphs with the size of the version. The build stops when one of these texts still
+holds a rule id or one of the software's internal words (`plain_text_problems`). Why: a reviewer of the
+data reads the deposit alone, and an id such as K1 is defined only in the software's documents. The
+reference archive builds its deposit this way.
+
 ### Rule documents
 
 When the build runs from a checkout of the software (`<root>/src/giye` with

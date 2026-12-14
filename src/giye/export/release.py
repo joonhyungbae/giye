@@ -55,6 +55,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import hmac
+import html
 import json
 import math
 import random
@@ -3576,6 +3577,459 @@ def _manifest_note(copied: Sequence[str], missing: Sequence[str], open_roster: b
     return note
 
 
+# ---------------------------------------------------------------------------------------------
+# Deposit texts for a first-time reader ([release] plain_texts).
+#
+# Why: a reviewer of the data reads the deposit alone. Rule ids (K1, REL-GEO, D1–D5 and the
+# rest) and the software's own words (frame, registry, ledger) are defined only in the
+# software's documents. With plain_texts the README, codebook, stats.json, MANIFEST.json and
+# deposit metadata state the same facts in words, the rule documents are not copied, and
+# institutions.csv has no column of rule ids. The default texts above are unchanged for the
+# software's users.
+# ---------------------------------------------------------------------------------------------
+
+# The five admission criteria in words. The ids F1–F5 are kept because the column names of
+# programme_verdicts.csv (f1_purpose …) and the reasons recorded there use them.
+PLAIN_CRITERIA = (
+    ("F1", "purpose", ("the programme's own public description states an art-and-technology, art-and-science, "
+     "media art, new media or digital art purpose")),
+    ("F2", "selection", "participants are chosen by an open call, a jury, a selection, an award or a residency"),
+    ("F3", "Korea", "the programme is held in Korea"),
+    ("F4", "roster", ("the list of participants can be checked in a public record: an official page, a catalogue "
+     "or a press release")),
+    ("F5", "period", ("the programme has had editions since 2010 and has run at least twice, or it ran once and "
+     "represented the field that year")),
+)
+
+# CV kinds that the request activity file and the open CV tables can hold. Lines under
+# education, employment, teaching and service headings are not activity rows.
+_PLAIN_KINDS_LEFT_OUT = ("education", "employment", "teaching", "service")
+
+
+def _plain_kind_values() -> str:
+    parts = []
+    for kind in KINDS:
+        if kind in _PLAIN_KINDS_LEFT_OUT:
+            continue
+        if kind not in KIND_MEANINGS:
+            raise ReleaseError(f"CODEBOOK.md has no meaning for the activity kind {kind}")
+        parts.append(f"{kind} ({KIND_MEANINGS[kind]})")
+    return "; ".join(parts)
+
+
+_PLAIN_DEPTH = (
+    "How much is recorded about the person; each person has the highest level they meet. "
+    "1: on a programme roster and nothing more. "
+    "2: a trace of the person's practice is recorded (a medium named by at least two of the person's public rows, "
+    "or a short text about the person that describes the work or names a medium). "
+    "3: the record has a link to the person's own pages (social-media accounts do not count) or a CV address, "
+    "and no activity rows taken from a CV. "
+    "4: activity rows taken from the person's CV are in the record."
+)
+
+_PLAIN_DECISION = (
+    "included: admitted; its roster is collected and published. "
+    "adjacent: a section of a programme that meets every criterion except F1, because its listed works are not "
+    "described as media art; it is admitted as a row of its own and marked so analyses can treat it separately. "
+    "excluded: examined and not admitted. "
+    "no_public_roster: the programme publishes no participant list (F4), so nothing is collected. "
+    "planned: not judged yet. "
+    "Programmes with any of the last three decisions have no published roster."
+)
+
+_PLAIN_EXACT = (
+    "Exact. Every cell with at least one person is written. The count can be recomputed from "
+    "`roster_facts.csv` (rows with `staff` = 0)."
+)
+
+
+def _plain_meanings(k: int, pseudonym_mode: str) -> dict[tuple[str, str], str]:
+    """The codebook meaning of every column whose default text uses an id or an internal word."""
+    code = (
+        "the same for a person in every release"
+        if pseudonym_mode == "stable_hmac"
+        else "drawn at random for each release, so codes of two releases cannot be matched"
+    )
+    years = "GEN-2000 (2000–2004), GEN-2005 (2005–2009) and so on, or GEN-UNDATED when no year is known"
+    meanings = {
+        ("open/programmes.csv", "code"): "Programme code. Only admitted programmes (decision `included` or `adjacent`) are listed; `programme_verdicts.csv` lists every programme examined.",
+        ("open/programmes.csv", "years_covered"): "The years the programme has run, as recorded (text).",
+        ("open/programmes.csv", "access_mode"): "How participants are selected (the reason recorded for F2), in the language it was recorded in.",
+        ("open/programmes.csv", "access_mode_en"): "English translation of `access_mode`. Empty when there is none.",
+        ("open/programmes.csv", "eligibility"): "`included`, or `adjacent`: a section of a programme that meets every criterion except F1 and is marked so analyses can treat it separately.",
+        ("open/programmes.csv", "operators"): "Organisers of the programme as `name / role / source page`, several separated by a vertical bar. Empty when none is recorded.",
+        ("open/edition_year.csv", "programme"): "Programme code.",
+        ("open/edition_year.csv", "measure"): "Always `first_timers`: people whose first year as a participant (not as staff) in that programme is this year.",
+        ("open/edition_year.csv", "n_people"): f"Number of people. {_PLAIN_EXACT}",
+        ("open/entry_generation.csv", "programme"): "Programme code. A person is counted in every programme they entered as a participant (not as staff).",
+        ("open/entry_generation.csv", "generation"): f"Five-year period of the person's first year as a participant in any admitted programme: {years}.",
+        ("open/entry_generation.csv", "n_people"): f"Number of people. {_PLAIN_EXACT}",
+        ("open/entry_generation.csv", "suppressed"): "Always no: every cell is written with its exact count.",
+        ("open/activity_kind_year.csv", "activity_kind"): f"Kind of the CV row: {_plain_kind_values()}.",
+        ("open/activity_kind_year.csv", "n_people"): f"Number of people with such a row, rounded to the nearest 5. The cell reads `suppressed` when fewer than {k} people have such a row, even if `n_rows` is large.",
+        ("open/record_depth.csv", "record_depth"): _PLAIN_DEPTH,
+        ("open/record_depth.csv", "suppressed"): "yes, no, or bound (the share is given as `>=90`). The total of people is published, so when one level is suppressed another one is too.",
+        ("open/institutions.csv", "venue_id"): f"Identifier of the institution. Listed only when the records of at least {k} people name it.",
+        ("open/institutions.csv", "name"): "Name of the institution.",
+        ("open/institutions.csv", "aliases"): "Other spellings of the name found in the records, separated by a vertical bar.",
+        ("open/institutions.csv", "kind"): "`institution` (a venue such as a museum, gallery or festival) or `funder`.",
+        ("open/institutions.csv", "city"): "City, when known.",
+        ("open/institutions.csv", "country"): "Country code (ISO 3166-1 alpha-2), when known.",
+        ("open/institutions.csv", "n_artists"): f"Number of people with any recorded line that names the institution, including lines that are not released (education and employment), rounded to 5. The threshold of {k} uses the unrounded count.",
+        ("open/programme_verdicts.csv", "code"): "Programme code. Every programme the author examined has a row, admitted or not.",
+        ("open/programme_verdicts.csv", "decision"): f"The decision. {_PLAIN_DECISION}",
+        ("open/programme_verdicts.csv", "judged_at"): "Date of the decision. Empty when none is recorded.",
+        ("open/editions.csv", "programme"): "Programme code.",
+        ("open/editions.csv", "year"): "Year of the edition, or `undated` for roster rows of a programme that gives no year. One row per programme and year with at least one published person.",
+        ("open/editions.csv", "n_people"): "People on the roster of that edition in any role (staff included). Exact: the number of distinct `gy_id` values for that programme and year in `roster_facts.csv`.",
+        ("open/editions.csv", "partial"): "yes when the only public source names some of the participants; otherwise no.",
+        ("open/editions.csv", "declared_size"): "The number of participants the organiser announced for that edition. It may count teams or works. Empty when none was announced.",
+        ("open/programme_overlap.csv", "programme_a"): "Programme code. Each pair is written once, with `programme_a` before or equal to `programme_b` in code order.",
+        ("open/programme_overlap.csv", "programme_b"): "Programme code. When it equals `programme_a`, `n_people` is the number of people who entered that programme.",
+        ("open/programme_overlap.csv", "n_people"): f"People who entered both programmes as participants (staff rows are not counted). {_PLAIN_EXACT} A person in three programmes is in three pairs, so the rows of a programme do not add up to its own count.",
+        ("open/roster_facts.csv", "gy_id"): "The person's permanent identifier, as on giye.org. Not in the request files.",
+        ("open/roster_facts.csv", "frame_code"): "Edition code: the programme code and, for a dated edition, the year (for example `PROGRAMME-2023`).",
+        ("open/roster_facts.csv", "programme"): "Programme code of an admitted programme.",
+        ("open/roster_facts.csv", "year"): "Year of the edition. Empty when the edition has no year.",
+        ("open/roster_facts.csv", "source_url"): "Address of the page that lists the person for that edition, or the programme's page when no page is recorded for the row.",
+        ("open/roster_facts.csv", "collected_at"): "Date the row was collected (the person's collection date when the row has none).",
+        ("open/roster_facts.csv", "staff"): "1 when the person's role in that edition is a staff role, such as organiser, curator, juror, mentor or adviser; else 0. The entry tables count only rows with 0.",
+        ("open/roster_names.csv", "aliases"): "Other published spellings of the name, separated by a vertical bar.",
+        ("request/people.csv", "pseudonym"): f"The person's code in the request files: `ps` and 32 hexadecimal characters, {code}.",
+        ("request/people.csv", "entry_year"): "First year the person took part in an admitted programme as a participant (not as staff). Empty when no year is known.",
+        ("request/people.csv", "entry_generation"): f"Five-year period of `entry_year`: {years}.",
+        ("request/people.csv", "record_depth"): f"1–4. {_PLAIN_DEPTH}",
+        ("request/people.csv", "cv_weight"): "Inverse-probability weight for a person with CV rows (see the note above). Empty otherwise.",
+        ("request/activities.csv", "pseudonym"): "Same code as in `people.csv`.",
+        ("request/activities.csv", "activity_kind"): f"Kind of the row: {_plain_kind_values()}. Roster rows have the kind of the programme.",
+        ("request/activities.csv", "activity_channel"): "Always `activity`.",
+        ("request/activities.csv", "venue_kind"): "What the venue text of the line names: institution, funder, online, place_only (only a place), title_only (only a work title), unclassified (text that could not be classified) or empty (no venue text).",
+        ("request/activities.csv", "event_link"): "Edition code (as `frame_code` in `roster_facts.csv`) of the programme edition the row refers to, or empty. Set on roster rows and on CV rows that name an edition.",
+        ("request/activities.csv", "origin_type"): "`cv` (taken from the person's CV) or `roster` (an appearance on a programme roster).",
+    }
+    for rule, word, text in PLAIN_CRITERIA:
+        column = {"F1": "f1_purpose", "F2": "f2_cohort", "F3": "f3_korea", "F4": "f4_roster", "F5": "f5_period"}[rule]
+        meanings[("open/programme_verdicts.csv", column)] = (
+            f"Reason recorded for criterion {rule} ({word}: {text}), in the language it was recorded in."
+        )
+        meanings[("open/programme_verdicts.csv", f"{column}_en")] = (
+            f"English translation of `{column}`. Empty when there is none."
+        )
+    return meanings
+
+
+# Columns a plain deposit does not write: their values are rule ids.
+PLAIN_DROPPED_COLUMNS = {"open/institutions.csv": ("rules",)}
+
+# Words that mark a text written for the software's users. A plain text that holds one stops the build.
+_PLAIN_FORBIDDEN_RE = re.compile(
+    r"\b(?:REL-GEO|D[1-5]|K1[a-z]?|R[12]|P[3-6][a-z]?|V\d+[a-z]?|G\d+|T1|IPW|frames?\.yml|registry|ledger|"
+    r"frame(?!_code)|published_ids|venues\.csv|artists\.csv|stable_hmac|HMAC|publishable|mock review|manuscript)\b"
+)
+
+
+def plain_text_problems(texts: Mapping[str, str]) -> list[str]:
+    """Rule ids or internal words left in a plain deposit text, as ``file: word`` lines."""
+    problems = []
+    for name, text in texts.items():
+        for match in sorted({m.group(0) for m in _PLAIN_FORBIDDEN_RE.finditer(text)}):
+            problems.append(f"{name}: {match}")
+    return problems
+
+
+def _plain_codebook_rows(ipw: bool, k: int, pseudonym_mode: str) -> list[tuple[str, str, str, str]]:
+    meanings = _plain_meanings(k, pseudonym_mode)
+    rows = []
+    for file, column, kind, _rule, meaning in _codebook_rows(ipw, True):
+        if column in PLAIN_DROPPED_COLUMNS.get(file, ()):
+            continue
+        rows.append((file, column, kind, meanings.get((file, column), meaning)))
+    return rows
+
+
+_PLAIN_STATS_KEYS = (
+    ("people", "people in the register (published people)"),
+    ("editions", "dated editions with at least one published person"),
+    ("programmes", "rows of `programmes.csv`"),
+    ("cv_people, cv_rows", "people with CV rows in `activities.csv`, and those rows"),
+    ("cv_rows_by_kind", "CV rows and people per activity kind, rounded to 5 as in the CV tables"),
+    ("cv_rows_suppressed, cv_rows_published_rounded", "CV rows in suppressed cells of `activity_kind_year.csv`, and the sum of its published rounded cells"),
+    ("years_covered", "first and last roster year"),
+    ("evidence_archive", ("addresses cited by the register (`cited_urls`) and how a copy of each was kept (`by_status`): "
+     "`collector_or_cv_snapshot` stored when the page was collected, `fetched` stored later, `archive_org` an Internet Archive copy, "
+     "`archive_link_only` the address of an Internet Archive copy only (the site's robots.txt disallows a copy), "
+     "`platform_excluded` a platform whose terms forbid collection, `unavailable` no copy")),
+    ("declared_roster_sizes", "editions for which the organiser announced a number of participants"),
+    ("record_depth", "people per level of `record_depth.csv`"),
+    ("ipw", "`people_weighted`: people in `people.csv` with a `cv_weight`"),
+    ("judgements", "counts of the author's checks of automatic steps: for each step, how many cases were checked and how many were right"),
+)
+
+
+def _plain_codebook(ipw: bool, settings: ReleaseSettings, *, request_only: bool = False) -> str:
+    k = settings.k
+    rows = _plain_codebook_rows(ipw, k, settings.pseudonym)
+    if request_only:
+        rows = [row for row in rows if row[0].startswith("request/")]
+        preamble = "Columns of the request files. The open record's `CODEBOOK.md` covers both sets."
+    else:
+        preamble = (
+            "Every column of the open files (`open/`, the deposit) and of the request files (`request/`, "
+            "provided by the author on request and not deposited)."
+        )
+    lines = [
+        "# Codebook",
+        "",
+        preamble,
+        "",
+        ("A programme is a festival, residency, award or support scheme that selects people. An edition is one "
+        "dated run of a programme. A roster is the published list of people an edition selected. Programme "
+        "codes are the codes of `programmes.csv` and `programme_verdicts.csv`."),
+        "",
+        ("A count cell is a string. In the tables counted from CV rows or from people's records "
+        f"(`activity_kind_year.csv`, `venue_country_period.csv`, `record_depth.csv`), a cell of fewer than {k} "
+        "people reads `suppressed`, other counts are rounded to the nearest 5, and a group that is at least 90% "
+        "one value has the share `>=90`. Tables counted from `roster_facts.csv` are exact."),
+        "",
+        "Rows that the author marked as not for publication are in no table and not in `request/activities.csv`.",
+    ]
+    if ipw:
+        lines += [
+            "",
+            ("`cv_weight` in `request/people.csv` is the stabilised inverse-probability weight of a person who has a CV "
+            "row in `request/activities.csv`, and empty otherwise. People who take part in several programmes publish "
+            "CVs more often, and the weight corrects for this. The open record has no person-level weight."),
+        ]
+        if settings.ipw_method:
+            lines += ["", settings.ipw_method]
+    lines += ["", "| File | Column | Type | Meaning |", "|---|---|---|---|"]
+    for file, column, kind, meaning in rows:
+        lines.append(f"| `{file}` | `{column}` | {kind} | {meaning} |")
+    if not request_only:
+        lines += ["", "## Keys of `stats.json`", ""]
+        lines += [f"- `{key}`: {text}." for key, text in _PLAIN_STATS_KEYS]
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _plain_stats(stats: dict) -> dict:
+    """``stats.json`` without rule ids: the ``rules`` key of each judgement is left out."""
+    out = json.loads(json.dumps(stats))
+    judgements = out.get("judgements")
+    if isinstance(judgements, dict):
+        for value in judgements.values():
+            if isinstance(value, dict):
+                value.pop("rules", None)
+    return out
+
+
+def _n(value: object) -> str:
+    """A count with thousands separators; a token such as ``suppressed`` as it is."""
+    return f"{value:,}" if isinstance(value, int) and not isinstance(value, bool) else str(value)
+
+
+def _plain_readme(stats: dict, settings: ReleaseSettings, version: str, ledger_version: str, editions_rows: int) -> str:
+    k = settings.k
+    site = settings.site_url
+    host = _site_host(site) or "the public site"
+    request = f"{site}/request" if site else "the site's request page"
+    short = _open_licence(settings).short
+    code = _code_phrase(settings)
+    criteria = "\n".join(f"- {rule} ({word}): {text}." for rule, word, text in PLAIN_CRITERIA)
+    undated = editions_rows - int(stats["editions"])
+    undated_note = (
+        f" `editions.csv` has {editions_rows} rows: {undated} more for roster rows of a programme that gives no year."
+        if undated > 0
+        else ""
+    )
+    weight_cell = (
+        " `cv_weight` is an inverse-probability weight for a person with CV rows."
+        if settings.ipw_path
+        else ""
+    )
+    commercial = "Commercial use is not allowed." if not settings.commercial_use else "Commercial use is allowed under the agreement."
+    return f"""# Giye dataset {version}
+
+## What this is
+
+This deposit holds the open files of Giye, a register of the people who took part in Korean media art
+programmes from {stats["years_covered"]["min"]} to {stats["years_covered"]["max"]}. A programme is a festival,
+residency, award or support scheme that selects artists who work with electronic and digital technology. An
+edition is one dated run of a programme, and its roster is the published list of the people it selected.
+
+The deposit lists the admitted programmes, who was on the roster of each edition and under which name, with
+the address of the source page and the date it was collected, and the institutions that the records of at
+least {k} people name. Summary tables give when people first entered a programme and, from CVs the people
+published, the kinds of activity, the countries where they took place and how much is recorded about each
+person. Every programme that was examined is listed with the decision and the reasons. The register describes
+the field. It does not rank people.
+
+In this version: {_n(stats["people"])} people and teams, {_n(stats["programmes"])} rows of `programmes.csv`,
+{_n(stats["editions"])} dated editions.{undated_note} CV rows: {_n(stats["cv_rows"])} of {_n(stats["cv_people"])} people.
+Years of CV rows are the years the CVs state, so they start earlier and may run past the last roster year.
+
+Words used in the files: `gy_id` is a person's permanent identifier, as on {host}. `pseudonym` is the code of a
+person in the request files, {code}. A staff role is a role such as organiser, curator, juror, mentor or
+adviser. `operators` are a programme's organisers.
+
+## Which programmes are admitted
+
+A programme is admitted when it meets five criteria:
+
+{criteria}
+
+A section of a programme that meets every criterion except F1 is admitted as a row of its own with the
+decision `adjacent` and marked so analyses can treat it separately.
+
+## Who is included
+
+Everyone on the roster of an admitted programme is included, whatever their nationality or residence, when the
+roster row has a source address and a collection date, and no written rule sets the entry aside as out of
+scope. A team listed under one name is one entry. People who
+asked to be hidden are in no file. A CV adds activity rows and does not decide who is included.
+
+## How it was collected
+
+No participants were recruited and nobody was contacted. The rows are published information: programme pages,
+catalogues, press releases, and CVs published online by the person or, for some, by a gallery or institution
+that presents them. Since 4 October 2026 the software checks robots.txt before every request and sends none that
+it disallows; copies stored before that day are described under Known limits. Platforms whose terms forbid
+collection are not fetched. A large language model read CV lines into dated activity rows. Written rules
+decide when two entries are the same person and merge the spellings of a venue or a funder. The author checked
+the output of the rules listed in `stats.json` under `judgements`.
+
+## Files
+
+| File | What a row is |
+|---|---|
+| `roster_facts.csv` | One person in one edition: `gy_id`, programme, year, source address, collection date, and whether the role was a staff role. |
+| `roster_names.csv` | One person: `gy_id`, Korean name, English name, other spellings. |
+| `programmes.csv` | One admitted programme: names, years, how participants are selected, decision, source page, organisers. |
+| `programme_verdicts.csv` | One programme examined, admitted or not: the decision, its date, and the reason recorded for each criterion, with an English translation. |
+| `editions.csv` | One edition: people on its roster, whether the roster is partial, the number the organiser announced with its source, collection dates. |
+| `programme_overlap.csv` | Two programmes and the number of people who entered both. A row naming one programme twice gives that programme's own number. |
+| `edition_year.csv` | First-time participants by programme and year. |
+| `entry_generation.csv` | Participants by programme and five-year period of first entry. |
+| `activity_kind_year.csv` | CV rows by activity kind and year. |
+| `venue_country_period.csv` | CV rows by country of the venue (Korea, abroad, unknown) and five-year period. |
+| `record_depth.csv` | People by how much is recorded about them (four levels). |
+| `institutions.csv` | Venues and funders that the records of at least {k} people name, with other spellings, city and country. |
+| `stats.json` | Totals of this version and the counts of the author's checks. |
+| `people.csv` | Request file. One person under a code, with entry year, programmes and team mark; no name and no `gy_id`.{weight_cell} |
+| `activities.csv` | Request file. Activity rows (CV rows and roster appearances) under the same code; no title and no source address. |
+
+`CODEBOOK.md` defines every column and the keys of `stats.json`. `DUA.md` is the agreement for the request files.
+`MANIFEST.json` gives the SHA-256 checksum and row count of every open and request file. CSV files are UTF-8 with
+a header row. Dates are `YYYY-MM-DD`.
+
+Tables counted from `roster_facts.csv` (`editions.csv`, `programme_overlap.csv`, `edition_year.csv`,
+`entry_generation.csv`) are exact and can be recomputed from it. Tables counted from CV rows or from people's
+records (`activity_kind_year.csv`, `venue_country_period.csv`, `record_depth.csv`) round counts to the nearest 5
+and replace a count of fewer than {k} people with `suppressed`; if a suppressed count could be worked out from
+other cells, more cells are suppressed. `institutions.csv` rounds its counts to 5.
+
+## Rights, licence and credits
+
+{RIGHTS_SCOPE} {_rights_rest(settings)}{request}.{_own_paragraph(settings.licence_note)}
+
+## How to cite
+
+> {settings.creator_family}, {settings.creator_given}. ({version[:4]}). {settings.title} (version {version}) [Data set]. {_citation_place(settings, site)}
+
+`CITATION.cff` is the same citation in Citation File Format.{_doi_note(settings)} The software that built the
+files is at {settings.repository_url} under its own licence (AGPL-3.0-only), which does not cover the data.
+
+## How to request the career files
+
+`people.csv` and `activities.csv` are not deposited. They combine many published facts into career profiles of
+living people. Read `DUA.md`, then send a request to {request} with your name, institution, country and research
+question. The author reviews each request and sends the files directly. Use is for research. {commercial}
+
+## How to ask for a correction or a withdrawal
+
+Corrections and withdrawals go to {request}. When a person asks for withdrawal, {host} takes the name and the
+records down, the person's rows are left out of the next version of this record, and the author asks the
+repository to withdraw the earlier versions. Copies that were already downloaded cannot be recalled. A `gy_id`
+is never reused.
+
+## Further detail
+
+The sections below follow the headings of a datasheet (Gebru et al., Datasheets for Datasets,
+doi:10.1145/3458723).
+
+### Motivation
+
+The register lets later work count participation, entry and recorded activity in the field without assembling
+the rosters again.
+
+### Composition
+
+The open record holds the programme, institution and summary tables and the two roster files. It holds no CV
+row about one person and no code of the request files. The request files carry no names and no `gy_id`. CV
+lines under education, employment, teaching, press coverage, scholarship and service headings are not activity
+rows.{_own_paragraph(settings.known_limits)}
+
+### Distribution
+
+The open record is {short}. The request files are not deposited and are provided to one recipient at a time under
+`DUA.md`. No file of either set holds the key between codes and permanent identifiers.{_own_paragraph(settings.custody)}
+
+### Maintenance
+
+An edition is collected when the programme publishes it. A new version is published as a new version of this
+record, and published versions are not changed. An earlier version is withdrawn only when a person asks for
+withdrawal.
+"""
+
+
+def _plain_request_readme(version: str, settings: ReleaseSettings) -> str:
+    request = f"{settings.site_url}/request" if settings.site_url else "the site's request page"
+    code = _code_phrase(settings)
+    weight = " `cv_weight` is an inverse-probability weight for a person with CV rows." if settings.ipw_path else ""
+    return f"""# Giye request files {version}
+
+These files hold the career rows of the Giye register under {code}. They are not deposited anywhere. The author
+provides them to a recipient whose request was accepted, under the data use agreement (`DUA.md`) of the open
+record. The roster files and the names are in the open record.
+
+- `people.csv`: one row per person, with entry year, five-year period of entry, record depth, programme codes
+  and a team mark. No names and no `gy_id`.{weight}
+- `activities.csv`: one row per activity (CV rows and roster appearances), with year, kind, venue country and
+  region, and the identifier of the venue or funder when it is in the open `institutions.csv`. No titles and no
+  source addresses.
+
+`CODEBOOK.md` defines the columns. `MANIFEST.json` is the same file as in the open record and gives the
+SHA-256 checksum of each file, so you can check the files you received. Use is for research. Requests and
+questions go to {request}.
+"""
+
+
+def _plain_zenodo_description(stats: dict, settings: ReleaseSettings) -> str:
+    k = settings.k
+    request = f"{settings.site_url}/request" if settings.site_url else "the site's request page"
+    paragraphs = [
+        (f"Giye is a register of the people who took part in Korean media art programmes (festivals, residencies, "
+        f"awards and support schemes that select artists working with electronic and digital technology) from "
+        f"{stats['years_covered']['min']} to {stats['years_covered']['max']}. This record holds the rosters of the "
+        f"admitted programmes ({_n(stats['programmes'])} rows, some programmes having a section of their own): "
+        f"{_n(stats['people'])} people and teams in {_n(stats['editions'])} dated editions, each roster row with the address of its source page and the date it was collected, and the "
+        "names the programmes published."),
+        ("Further tables list every programme examined with the decision and the reasons against five admission "
+        "criteria, the size of each edition and the number the organiser announced, the people shared by each "
+        "pair of programmes, first-time participants by programme and year, and the venues and funders that the "
+        f"records of at least {k} people name. Summary tables count the activities in CVs that "
+        f"{_n(stats['cv_people'])} of the people published online (kind of activity, country, period); in these, a "
+        f"count of fewer than {k} people reads 'suppressed' and counts are rounded to five."),
+        ("The CV rows of single people are not deposited, because they combine many published facts into career "
+        f"profiles of living people. Researchers can request them at {request} under the data use agreement "
+        "included here."),
+        RIGHTS_SCOPE + " " + _rights_rest(settings).split(";")[0] + ".",
+        ("A large language model (Claude, Anthropic) read CV lines into dated activity rows. The author checked "
+        "the output of the rules that merge and classify records listed in stats.json under judgements."),
+    ]
+    return "".join(f"<p>{html.escape(p, quote=False)}</p>" for p in paragraphs)
+
+
 @dataclass
 class ReleaseResult:
     """Paths and the stats object of one successful build."""
@@ -3617,6 +4071,9 @@ def build_release(
             "(roster_facts.csv and roster_names.csv) in open/, set [release] open_roster = true."
         )
     open_roster = settings.open_roster
+    plain = settings.plain_texts
+    if plain and not open_roster:
+        raise ReleaseError("[release] plain_texts needs open_roster = true: the plain texts describe that layout")
     output = (config.data / "release" / version).resolve()
     key_path = (config.work / "release" / f"{version}_key.csv").resolve()
     if _is_inside(key_path, output):
@@ -3642,10 +4099,15 @@ def build_release(
     verdict_rows = _programme_verdicts(population)
     roster_edition_rows = _editions(population, roster, k, exact=open_roster)
     overlap_rows = _programme_overlap(population, k, exact=open_roster)
-    rule_documents, missing_documents = _rule_documents()
+    # A plain deposit carries no copies of the software's rule documents (see plain_texts above).
+    rule_documents, missing_documents = ({}, []) if plain else _rule_documents()
     kind_rows, country_rows, kind_cells, _country_cells, by_kind = _cv_tables(config, population, k)
     depth_rows, _depth_cells = _depth_table(depths, k, publish_total=publish_people_total)
     institution_fields, institutions, institution_ids = _institutions(config, k)
+    if plain:
+        dropped = PLAIN_DROPPED_COLUMNS["open/institutions.csv"]
+        institution_fields = [name for name in institution_fields if name not in dropped]
+        institutions = [{key: value for key, value in row.items() if key not in dropped} for row in institutions]
     pseudonym = _pseudonyms(
         sorted(population.published),
         mode=settings.pseudonym,
@@ -3787,6 +4249,8 @@ def build_release(
         ipw=ipw_stats,
         judgements=judgements,
     )
+    if plain:
+        stats = _plain_stats(stats)
     ledger_version = _ledger_version(config)
     software = software_state()
     rules_pointer = _rules_pointer(settings.repository_url, str(software["commit"]), list(rule_documents))
@@ -3802,6 +4266,31 @@ def build_release(
         "CODEBOOK.md": _request_codebook(ipw_on, settings.ipw_method, rules_pointer, open_roster=open_roster),
     }
     open_zenodo = _zenodo_record(version, settings)
+    manifest_note = _manifest_note(list(rule_documents), missing_documents, open_roster)
+    if plain:
+        open_texts["README.md"] = _plain_readme(stats, settings, version, ledger_version, len(roster_edition_rows))
+        open_texts["CODEBOOK.md"] = _plain_codebook(ipw_on, settings)
+        request_texts = {
+            "README.md": _plain_request_readme(version, settings),
+            "CODEBOOK.md": _plain_codebook(ipw_on, settings, request_only=True),
+        }
+        open_zenodo["description"] = _plain_zenodo_description(stats, settings)
+        manifest_note = (
+            "sha256 covers every file in open/ and request/ except the two copies of this manifest. open/ is the "
+            "deposit; request/ holds people.csv and activities.csv, which the author provides on request."
+        )
+        _assert_clear(
+            plain_text_problems(
+                {
+                    **{f"open/{name}": text for name, text in open_texts.items()},
+                    **{f"request/{name}": text for name, text in request_texts.items()},
+                    "open/stats.json": json.dumps(stats, ensure_ascii=False),
+                    "MANIFEST.json note": manifest_note,
+                    "zenodo description": open_zenodo["description"],
+                }
+            ),
+            "plain texts",
+        )
     published_name_tokens: set[str] = set()
     for ledger_id in population.published:
         published_name_tokens |= _person_name_tokens(population.artists[ledger_id])
@@ -3880,7 +4369,7 @@ def build_release(
             "ledger_version": ledger_version,
             # Which code built the files: name, version, commit, and whether src/ had uncommitted changes.
             "software": software,
-            "rule_ids": list(RULE_IDS),
+            **({} if plain else {"rule_ids": list(RULE_IDS)}),
             "k": k,
             "licence": settings.licence,
             # ``open_names`` is not written: it is always false (true stops the build), and beside
@@ -3889,7 +4378,7 @@ def build_release(
             "pseudonym": settings.pseudonym,
             "commercial_use": settings.commercial_use,
             "tiers": {"open": "zenodo", "request": REQUEST_TIER},
-            "note": _manifest_note(list(rule_documents), missing_documents, open_roster),
+            "note": manifest_note,
             "counts": {name: manifest_files[name]["rows"] for name in manifest_files if name.endswith(".csv")},
             "files": manifest_files,
         }
