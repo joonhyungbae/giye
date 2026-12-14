@@ -134,6 +134,7 @@ YAML. Top level is a mapping. `frames` must be a list. `giye.collect.frames.load
 | `years_covered` | string | `""` | no | A single `YYYY` is the edition when a membership code equals the frame code. |
 | `status` | string | `""` | no | Passed through to the snapshot. The loader does not interpret it. |
 | `cv_line_kind` | string | `""` | no | One of the 18 K1 activity kinds; any other word is refused. A CV line that P4 links to an edition of this frame and that K1 calls `award` or `residency` takes this kind (K1p, reason `programme_line_kind`). Not copied into the snapshot. |
+| `partial_editions` | list | unset | no | Edition years (integers or strings, four digits) whose roster was collected from a source that names only some of the participants. `giye release` writes it as the `partial` flag of `editions.csv`. A value that is not a list, or an entry that is not a four-digit year, is refused with the frame's code. Not copied into the snapshot. |
 | `eligibility` | mapping | — | yes | F1–F5. |
 
 Optional keys the loader drops and the snapshot still copies when present: `stage`, `last_fetched_at`, `edition_labels` (mapping of edition → label).
@@ -150,6 +151,7 @@ Optional keys the loader drops and the snapshot still copies when present: `stag
 | `f5_period` | string | yes | The programme recurs. The production census said editions since 2010, at least twice, with a single edition only when it represents the field that year. That bound is written in this sentence. It is not hard-coded. |
 | `note` | string | no | Why the decision is what it is. The demo uses it when a frame is adjacent or excluded. |
 | `judged_at` | string | no | Stored. Not checked. |
+| `f1_purpose_en`, `f2_cohort_en`, `f3_territory_en`, `f4_roster_en`, `f5_period_en` | string | no | English translation of the reason of the same name. `f3_korea_en` is accepted as an alias of `f3_territory_en`. Default `""`. The recorded sentence stays the judgement; the translation is a reading aid that `giye release` writes beside it in `programme_verdicts.csv`. |
 
 `included` and `adjacent` are collected and published. An `adjacent` frame is published as an adjacent strand: its memberships stay on the site, and `eligibility.decision` stays `adjacent`. `excluded`, `planned`, `no_public_roster`, and any other value are not collected. A collector for that frame is skipped with one notice and does not fetch. Publish omits that frame's memberships. `frames.json` and `coverage.json` still list every frame; `frames.json` keeps `eligibility.decision`.
 

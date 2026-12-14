@@ -24,7 +24,12 @@ false. `k` defaults to 10. `creator_family` and `creator_given` default to
 then has no ORCID line, and the Zenodo creator entry keeps `TODO`.
 `repository_url` defaults to empty. `site_url` defaults to `[publish] site_url`.
 `title` is the dataset's one title (see "One title" below). `judgements_path` is
-optional (see "`stats.json`" below).
+optional (see "`stats.json`" below). `custody` and `licence_note` are optional
+statements of the archive, copied into `open/README.md` as paragraphs of their
+own when they are not empty: `custody` (who keeps the request files and what
+happens to them) under "Distribution", `licence_note` (the archive's reason
+for its licence) under "Rights, licence and credits". The package writes no
+default text for either.
 
 ## One deposit and the request files (REL-GEO)
 
@@ -72,6 +77,14 @@ carried until then; the reference archive sets its own in
     activity_kind_year.csv
     venue_country_period.csv
     record_depth.csv
+    programme_verdicts.csv
+    editions.csv
+    programme_overlap.csv
+    RULES.md             copies of the software's rule documents (see "Rule documents")
+    CAREER.md
+    EXPLORE.md
+    RELEASE.md
+    EVALUATION.md
   request/               provided by the author on request; not deposited
     README.md
     CODEBOOK.md          request columns, and a pointer to the open codebook
@@ -99,7 +112,26 @@ uncommitted changes, so a build from edited code does not pass as the commit
 it names. `CODEBOOK.md` points its rule ids at
 `<repository_url>/blob/<commit>/docs/RULES.md` when both are known, at the
 repository when only `repository_url` is set, and at the path `docs/RULES.md`
-otherwise.
+otherwise. When rule documents were copied into `open/`, the codebook names
+those copies first and the permalink after them.
+
+### Rule documents
+
+When the build runs from a checkout of the software (`<root>/src/giye` with
+`<root>/docs` beside it), `docs/RULES.md`, `docs/CAREER.md`, `docs/EXPLORE.md`,
+`docs/RELEASE.md` and `docs/EVALUATION.md` are copied into `open/` under their
+file names, bytes unchanged. Why: the codebook cites rule ids, and a deposit
+should carry the text those ids point at instead of depending on a repository
+address. `MANIFEST.json` lists the copies with their sha256, and its `note`
+names them. `open/README.md` says that they are copies of the software's rule
+documents at the build commit and keep the software's licence (AGPL-3.0-only);
+the dataset licence does not apply to them. A document that is not there (an
+installed package ships no `docs/`) is skipped, and the manifest `note` names
+it as not copied.
+
+The copies are open files, so the open-file checks read them: the published
+name scan, the hidden-person scan and REL-GEO. This document therefore
+describes a person id in words and never writes one out.
 
 CSV files are UTF-8, with a header row, snake_case columns, and no index column.
 Dates are ISO 8601 (`YYYY-MM-DD`).
@@ -124,7 +156,8 @@ that presents them.
   `declared_roster_sizes.csv` for that frame. Operator credits are name, role
   and source. The quote and the snapshot path are not copied.
 - `edition_year.csv` — `first_timers` only (first non-staff year in that
-  programme). `edition_size` is not written: it is a count of the roster facts.
+  programme). `edition_size` is not written in this table; `editions.csv`
+  gives the size of an edition.
 - `entry_generation.csv` — field entry generation (R1–R2, five-year bins
   anchored at 2000) by programme.
 - `activity_kind_year.csv` — CV-origin activity rows by kind and year.
@@ -133,6 +166,34 @@ that presents them.
 - `record_depth.csv` — P6 levels.
 - `institutions.csv` — venues with at least `k` people. `n_artists` is rounded
   to 5. The threshold uses the unrounded count.
+- `programme_verdicts.csv` — one row per entry of the programme registry,
+  admitted or not, in registry order: `code`, `name_ko`, `name_en`, `decision`,
+  `judged_at`, the five recorded reasons (`f1_purpose`, `f2_cohort`,
+  `f3_korea`, `f4_roster`, `f5_period`, whitespace collapsed, in the language
+  recorded) and their English translations (`…_en`, optional keys of the
+  frame's `eligibility` mapping, empty when the registry holds none). The
+  eligibility `note` and the frame `notes` are not written: they hold working
+  remarks.
+- `editions.csv` — one row per programme and edition year that has at least
+  one published person on its roster (the editions `stats.json` counts), and
+  one row with year `undated` for the roster rows of a programme whose
+  membership code carries no year. `n_people` is the distinct published people
+  on that roster in any role, rounded to 5, and the token `suppressed` under
+  `k`. `partial` is `yes` when the registry lists the year under the frame's
+  `partial_editions` (the roster was collected from a source that names only
+  some participants). `declared_size` and `declared_size_source` are the
+  organiser's own number for the edition and the page that states it
+  (`roster_size_declared_by_edition`), exact; the number may count teams or
+  works. `collected_first` and `collected_last` are the earliest and latest
+  collection dates of the edition's roster rows. The table is a group-by of
+  the roster facts on programme and year. No per-person source and no source
+  host is written.
+- `programme_overlap.csv` — `programme_a`, `programme_b`, `n_people`: for
+  every pair of admitted programme codes (`programme_a` before `programme_b`
+  in code order), the distinct published people with a non-staff roster row
+  (R1, `_is_staff`) in both, and one row per programme with the same code
+  twice for its own non-staff people. `n_people` is rounded to 5. A row under
+  `k` is omitted. The counts are not additive.
 
 `first_timers` and `entry_generation` are a staff-adjusted group-by of the
 published roster. Staff is `_is_staff` (the first non-CV role). A cell under
@@ -146,6 +207,14 @@ attacker holds.
 
 CV kind × year cells under `k` stay the token `suppressed`. That table is not
 a group-by of the roster facts.
+
+`programme_overlap.csv` is a staff-adjusted group-by of the same roster and
+follows the same convention: a row under `k` is omitted and the token
+`suppressed` is not written. `editions.csv` is a group-by of the roster facts
+with staff rows counted. An edition under `k` keeps its row, because `partial`,
+`declared_size` and the collection dates describe the edition, and its
+`n_people` is the token `suppressed`. The D5 check on staff-adjusted cells is
+applied to `first_timers` and `entry_generation`, not to `editions.csv`.
 
 ### Shares (D4)
 
@@ -191,7 +260,8 @@ object as it is; `open/README.md` then says that the key holds the counts of
 the author's judgements that the data paper reports. Why: those counts are
 made outside the package, and a paper should cite them from the deposit. The
 build stops when the file is missing, is not a JSON object, or contains in any
-key or string value, at any depth, a `GY-000000` style id, a ledger id (the
+key or string value, at any depth, a person id (`GY` or the archive's
+`id_prefix`, a hyphen and six digits), a ledger id (the
 `LED-` id `giye.ledger` allocates, or an id or `gy_id` of this ledger as an
 exact token) or a pseudonym token (`ps` and 32 hex digits).
 
@@ -207,6 +277,15 @@ and `기타` for other Korean regions; `access_mode` is kept in the language it
 was recorded in; `operators` is empty when the registry records none; `team`
 says a team that a roster lists under one name is one entry. A region tag
 without an English name in the builder stops the build.
+
+`activity_kind` (`activity_kind_year.csv` and `request/activities.csv`) lists
+every K1 kind with a one-phrase meaning. The list is built from `KINDS` and
+`KIND_MEANINGS` in `giye.normalize.kinds`, so it cannot differ from the
+vocabulary the software writes; a kind without a meaning stops the build.
+`record_depth` (`record_depth.csv` and `request/people.csv`) defines each of
+the four P6 levels in one line. `decision` (`programme_verdicts.csv`) says what
+each recorded decision means, that the reasons are the registry's record
+against F1–F5, and that the English text is a translation.
 
 ## Request files
 
@@ -269,6 +348,7 @@ label or path segment equals them.
 REL-GEO runs last, on the files as written, before the build output is kept:
 the build stops when any CSV in `open/` has a column named `gy_id`,
 `pseudonym`, `ledger_id`, `name_ko` or `name_en` (the programme's own
-`name_ko` and `name_en` on `programmes.csv` are the one exception), or when any
-file in `open/` or `zenodo/open.zenodo.json` contains a `GY-000000` style id
-(`GY` or the archive's `id_prefix`, six digits).
+`name_ko` and `name_en` on `programmes.csv` and `programme_verdicts.csv` are
+the one exception), or when any file in `open/` or `zenodo/open.zenodo.json`
+contains a person id: `GY` or the archive's `id_prefix`, a hyphen and six
+digits.

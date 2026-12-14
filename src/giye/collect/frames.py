@@ -61,10 +61,24 @@ or ``residency``, takes this kind (rule K1p, reason ``programme_line_kind``).
 It records how the programme itself frames participation, for example a
 creator-support platform whose selection is neither a prize nor a residency.
 An unknown kind is refused.
+
+``eligibility`` may carry an English translation of each recorded reason under
+``f1_purpose_en``, ``f2_cohort_en``, ``f3_korea_en`` (or ``f3_territory_en``,
+the same alias as the reason itself), ``f4_roster_en`` and ``f5_period_en``.
+They are optional and default to ``""``: the judgement is the sentence in the
+language it was recorded in, and the translation is only a reading aid that
+``giye release`` writes beside it (``programme_verdicts.csv``).
+
+``partial_editions`` (optional) is a list of edition years whose roster was
+collected from a source that names only some of the participants. It is a
+statement about the source, recorded per edition, and ``giye release`` writes
+it as the ``partial`` flag of ``editions.csv``. Each entry is a four-digit
+year (an integer or a string); anything else is refused.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -93,6 +107,13 @@ class Eligibility:
     f5_period: str
     note: str = ""
     judged_at: str = ""
+    # Optional English translations of the five reasons. Empty when the
+    # registry records none; the recorded sentence stays the judgement.
+    f1_purpose_en: str = ""
+    f2_cohort_en: str = ""
+    f3_territory_en: str = ""
+    f4_roster_en: str = ""
+    f5_period_en: str = ""
 
 
 @dataclass(frozen=True)
@@ -151,6 +172,9 @@ class Frame:
     operators: tuple[FrameOperator, ...] = ()
     # K1p: the kind a linked CV award/residency line takes. Empty: no change.
     cv_line_kind: str = ""
+    # Edition years whose roster source names only some participants, as
+    # four-digit strings in ascending order. A tuple keeps the dataclass hashable.
+    partial_editions: tuple[str, ...] = ()
 
     def coverage(self, members_recorded: int | None = None) -> float | None:
         """Members recorded / max(declared size, members recorded), or ``None``.
@@ -290,7 +314,34 @@ def _frame(entry: object, path: Path) -> Frame:
         collector=collector,
         operators=_operators(code, entry.get("operators")),
         cv_line_kind=cv_line_kind,
+        partial_editions=partial_editions(code, entry.get("partial_editions")),
     )
+
+
+_EDITION_YEAR = re.compile(r"\d{4}")
+
+
+def partial_editions(code: str, raw: object) -> tuple[str, ...]:
+    """Parse ``partial_editions``: a list of edition years, as sorted four-digit strings.
+
+    Absent is an empty tuple. A value that is not a list, or an entry that is
+    not a four-digit year, is refused with the frame's code: a misspelt year
+    would otherwise leave an edition unmarked without a word. YAML reads an
+    unquoted year as an integer, so both forms are accepted; ``True`` is not a
+    year even though it is an ``int``.
+    """
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        # ValueError like a bad entry: both are a wrong value of one optional key, reported the same way.
+        raise ValueError(f"{code}: partial_editions must be a list of edition years")  # noqa: TRY004
+    years: set[str] = set()
+    for item in raw:
+        text = str(item).strip() if isinstance(item, (int, str)) and not isinstance(item, bool) else ""
+        if not _EDITION_YEAR.fullmatch(text):
+            raise ValueError(f"{code}: partial_editions entry {item!r} is not a four-digit year")
+        years.add(text)
+    return tuple(sorted(years))
 
 
 def declared_sizes_by_edition(code: str, raw: object) -> dict[str, DeclaredSize]:
@@ -449,6 +500,12 @@ def _eligibility(code: str, raw: object) -> Eligibility:
         f5_period=period,
         note=_text(raw.get("note")),
         judged_at=_text(raw.get("judged_at")),
+        f1_purpose_en=_text(raw.get("f1_purpose_en")),
+        f2_cohort_en=_text(raw.get("f2_cohort_en")),
+        # The same alias as the reason: an archive whose territory is Korea writes f3_korea_en.
+        f3_territory_en=_text(raw.get("f3_territory_en")) or _text(raw.get("f3_korea_en")),
+        f4_roster_en=_text(raw.get("f4_roster_en")),
+        f5_period_en=_text(raw.get("f5_period_en")),
     )
 
 

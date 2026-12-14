@@ -2,9 +2,11 @@
 """Build the dataset release for a data paper.
 
 What: writes ``<data>/release/<version>/``. ``open/`` is the Zenodo deposit
-(admitted programmes, disclosure-controlled aggregates, institutions of at
-least ``k`` people, the datasheet, codebook, data-use agreement, citation,
-licence and manifest). It holds no person-level row. ``request/`` holds the
+(admitted programmes, the registry's verdict on every programme, roster
+editions, programme overlap, disclosure-controlled aggregates, institutions of
+at least ``k`` people, the datasheet, codebook, data-use agreement, citation,
+licence, manifest, and copies of the software's rule documents when the build
+runs from a checkout that has them). It holds no person-level row. ``request/`` holds the
 person-level files (roster facts with ``gy_id`` and source URL, names,
 pseudonymised people and activity-channel rows). It is never deposited: the
 author provides it on request under the agreement. ``zenodo/open.zenodo.json``
@@ -64,7 +66,7 @@ from giye.export.privacy import privacy_for
 from giye.ledger.io import read_csv, write_csv, write_text_atomic
 from giye.ledger.schemas import split_pipe
 from giye.normalize.gazetteer import KR_REGION
-from giye.normalize.kinds import KINDS
+from giye.normalize.kinds import KIND_MEANINGS, KINDS
 from giye.normalize.rules import load_snippet_classes, published_ids, record_depth
 
 
@@ -161,14 +163,26 @@ OPEN_FILES = (
     "venue_country_period.csv",
     "record_depth.csv",
     "institutions.csv",
+    "programme_verdicts.csv",
+    "editions.csv",
+    "programme_overlap.csv",
 )
+
+# Rule documents of the software, copied into open/ under these names when the
+# build runs from a checkout that has docs/ (an installed package has none).
+# The codebook cites rule ids, and a deposit should carry the text they point at.
+RULE_DOCUMENTS = ("RULES.md", "CAREER.md", "EXPLORE.md", "RELEASE.md", "EVALUATION.md")
+SOFTWARE_LICENCE = "AGPL-3.0-only"
 
 
 # REL-GEO: columns that make a row person-level. No open/ CSV may have one, with
-# one exception: programmes.csv uses name_ko and name_en for the programme's own
-# name, which is not a person's name.
+# one exception: programmes.csv and programme_verdicts.csv use name_ko and
+# name_en for the programme's own name, which is not a person's name.
 PERSON_LEVEL_COLUMNS = frozenset({"gy_id", "pseudonym", "ledger_id", "name_ko", "name_en"})
-_PROGRAMME_NAME_COLUMNS = {"programmes.csv": frozenset({"name_ko", "name_en"})}
+_PROGRAMME_NAME_COLUMNS = {
+    "programmes.csv": frozenset({"name_ko", "name_en"}),
+    "programme_verdicts.csv": frozenset({"name_ko", "name_en"}),
+}
 REQUEST_TIER = "provided by the author on request; not deposited"
 
 
@@ -695,6 +709,18 @@ def _strip_author_credit(text: str, pattern: re.Pattern[str]) -> str:
 # Institution and programme name fields are not person names.
 _OPEN_NAME_SKIP = {
     "programmes.csv": frozenset({"name_ko", "name_en", "operators"}),
+    # The programme's name and the registry's reasons about the programme. The reasons name
+    # institutions (one admitted programme's host is named after a person in the register) and use
+    # ordinary nouns that are also the names of teams, so a token match there says nothing about a
+    # person. The eligibility ``note`` and the frame ``notes``, where a person can be discussed, are
+    # never written.
+    "programme_verdicts.csv": frozenset(
+        {
+            "name_ko",
+            "name_en",
+            *(f"{field}{suffix}" for field in ("f1_purpose", "f2_cohort", "f3_korea", "f4_roster", "f5_period") for suffix in ("", "_en")),
+        }
+    ),
     "institutions.csv": frozenset({"name", "aliases"}),
 }
 
@@ -846,6 +872,213 @@ def _programmes(population: _Population, config: Config) -> tuple[list[str], lis
             }
         )
     return fields, rows
+
+
+# Column of programme_verdicts.csv → attribute of the recorded judgement. The
+# F3 column keeps the registry's own key (``f3_korea``); the loader stores that
+# sentence as ``f3_territory``.
+_VERDICT_REASONS = (
+    ("f1_purpose", "f1_purpose"),
+    ("f2_cohort", "f2_cohort"),
+    ("f3_korea", "f3_territory"),
+    ("f4_roster", "f4_roster"),
+    ("f5_period", "f5_period"),
+)
+VERDICT_FIELDS = [
+    "code",
+    "name_ko",
+    "name_en",
+    "decision",
+    "judged_at",
+    *(column for column, _attribute in _VERDICT_REASONS),
+    *(f"{column}_en" for column, _attribute in _VERDICT_REASONS),
+]
+EDITION_FIELDS = [
+    "programme",
+    "year",
+    "n_people",
+    "partial",
+    "declared_size",
+    "declared_size_source",
+    "collected_first",
+    "collected_last",
+]
+OVERLAP_FIELDS = ["programme_a", "programme_b", "n_people"]
+UNDATED_EDITION = "undated"
+_DATE_PREFIX_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _one_line(value: str) -> str:
+    """Whitespace collapsed, the way ``access_mode`` is written: a YAML block keeps its line breaks."""
+    return " ".join((value or "").split())
+
+
+def _programme_verdicts(population: _Population) -> list[dict[str, str]]:
+    """One row per entry of the programme registry, admitted or not, in registry order.
+
+    Why: ``programmes.csv`` lists only what was admitted, so a reader could
+    not see which programmes were examined and turned down, or why. The
+    reasons are the registry's record against F1–F5 in the language recorded,
+    and beside them the English translation when the registry has one
+    (``f1_purpose_en`` … in ``frames.yml``; empty otherwise).
+
+    The eligibility ``note`` and the frame ``notes`` are not written: they
+    hold working remarks, not the recorded judgement.
+    """
+    rows = []
+    # ``population.frames`` was filled from the registry in file order, and a dict keeps it.
+    for code, frame in population.frames.items():
+        eligibility = frame.eligibility  # type: ignore[attr-defined]
+        row = {
+            "code": code,
+            "name_ko": frame.name_ko,  # type: ignore[attr-defined]
+            "name_en": frame.name_en,  # type: ignore[attr-defined]
+            "decision": eligibility.decision,
+            "judged_at": _one_line(eligibility.judged_at),
+        }
+        for column, attribute in _VERDICT_REASONS:
+            row[column] = _one_line(getattr(eligibility, attribute))
+            row[f"{column}_en"] = _one_line(getattr(eligibility, f"{attribute}_en"))
+        rows.append(row)
+    return rows
+
+
+def _rounded_or_suppressed(n: int, k: int) -> str:
+    """D1 and D4 for one count that keeps its row: ``suppressed`` under ``k``, else rounded to 5.
+
+    A count that rounds to 0 is ``suppressed`` too, as in ``_show_count``: no
+    cell says 0 when somebody is in it (it can happen only at ``k`` under 3).
+    """
+    rounded = round_to_5(n)
+    if n < k or (n > 0 and rounded == 0):
+        return SUPPRESSED
+    return str(rounded)
+
+
+def _editions(population: _Population, roster: Sequence[Mapping[str, str]], k: int) -> list[dict[str, str]]:
+    """One row per roster edition: a group-by of the roster facts on programme and year.
+
+    An edition is what ``stats["editions"]`` counts, a (programme, year) pair
+    of the roster facts. Roster rows whose membership code carries no year
+    form one more row per programme with year ``undated``, the same word the
+    entry tables use, so every roster row is in exactly one row here.
+
+    ``n_people`` counts everyone on the roster of that edition, whatever
+    their role (staff rows included). ``partial`` is the registry's statement
+    that the edition's source names only some participants
+    (``partial_editions``). ``declared_size`` is the number the organiser
+    announced for the edition (``roster_size_declared_by_edition``), exact
+    because it is the organiser's own published figure, with the page that
+    states it. The collection dates are the earliest and latest
+    ``collected_at`` of the edition's roster rows.
+
+    Each row describes an edition, not a person: no per-person source URL and
+    no source host is written. An edition under ``k`` keeps its row, because
+    the other columns are facts about the edition, and its count is the token
+    ``suppressed``.
+    """
+    people: dict[tuple[str, str], set[str]] = defaultdict(set)
+    dates: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for row in roster:
+        key = (row.get("programme") or "", row.get("year") or UNDATED_EDITION)
+        people[key].add(row.get("gy_id") or "")
+        # A timestamp is cut to its date; a value in another form is not a date this table can order.
+        found = _DATE_PREFIX_RE.match((row.get("collected_at") or "").strip())
+        if found:
+            dates[key].append(found.group(0))
+    rows = []
+    for (programme, year), members in sorted(people.items()):
+        frame = population.frames.get(programme)
+        declared = frame.declared_size(year) if frame is not None else None  # type: ignore[attr-defined]
+        partial = frame is not None and year in frame.partial_editions  # type: ignore[attr-defined]
+        collected = dates.get((programme, year), [])
+        rows.append(
+            {
+                "programme": programme,
+                "year": year,
+                "n_people": _rounded_or_suppressed(len(members), k),
+                "partial": "yes" if partial else "no",
+                "declared_size": str(declared.size) if declared is not None else "",
+                "declared_size_source": declared.source if declared is not None else "",
+                "collected_first": min(collected) if collected else "",
+                "collected_last": max(collected) if collected else "",
+            }
+        )
+    return rows
+
+
+def _programme_overlap(population: _Population, k: int) -> list[dict[str, str]]:
+    """People who entered both of two admitted programmes, and each programme's own entrants.
+
+    Entering is a non-staff roster row (R1, ``_is_staff``), the same test the
+    entry tables use, so the row where both codes are the same is the number
+    of entrants those tables divide by. A pair is written once, with the
+    codes in ascending order.
+
+    A count under ``k`` is left out, never written as ``suppressed``: the
+    convention of the entry tables, which are group-bys of the same roster. A
+    count that rounds to 0 is left out too (possible only at ``k`` under 3).
+    """
+    entrants: dict[str, set[str]] = defaultdict(set)
+    for ledger_id in population.published:
+        for mem in population.memberships.get(ledger_id, []):
+            frame_code = mem.get("frame_code") or ""
+            if _is_staff(population, ledger_id, frame_code):
+                continue
+            programme, _year = _resolve(population, frame_code)
+            if programme in population.admitted_codes:
+                entrants[programme].add(ledger_id)
+    codes = sorted(population.admitted_codes)
+    rows = []
+    for index, first in enumerate(codes):
+        for second in codes[index:]:
+            n_people = len(entrants[first] & entrants[second])
+            rounded = round_to_5(n_people)
+            if n_people < k or rounded == 0:
+                continue
+            rows.append({"programme_a": first, "programme_b": second, "n_people": str(rounded)})
+    return rows
+
+
+def _source_checkout_docs() -> Path | None:
+    """``docs/`` of the checkout this package runs from, or None for an installed copy.
+
+    A checkout is ``<root>/src/giye`` with ``<root>/docs`` beside ``src``. An
+    installed package sits in ``site-packages`` and ships no documents, so the
+    parent directory's name is the test: a ``docs`` directory that merely
+    happens to sit two levels above some other install is not read.
+    """
+    package = Path(__file__).resolve().parents[1]
+    if package.parent.name != "src":
+        return None
+    docs = package.parent.parent / "docs"
+    return docs if docs.is_dir() else None
+
+
+def _rule_documents() -> tuple[dict[str, bytes], list[str]]:
+    """Bytes of the rule documents that exist, and the names of those that do not.
+
+    The bytes are read once, so the copy that is scanned is the copy that is
+    written. A missing document is skipped and named in the manifest note.
+    """
+    docs = _source_checkout_docs()
+    found: dict[str, bytes] = {}
+    missing: list[str] = []
+    for name in RULE_DOCUMENTS:
+        path = docs / name if docs is not None else None
+        if path is not None and path.is_file():
+            found[name] = path.read_bytes()
+        else:
+            missing.append(name)
+    return found, missing
+
+
+def _name_list(names: Sequence[str]) -> str:
+    """``a``, ``a and b`` or ``a, b and c``, each name in backticks."""
+    quoted = [f"`{name}`" for name in names]
+    if len(quoted) <= 1:
+        return "".join(quoted)
+    return ", ".join(quoted[:-1]) + " and " + quoted[-1]
 
 
 def _programme_source(frame: object, code: str, config: Config) -> str:
@@ -1500,6 +1733,20 @@ def restricted_leaks(
     return reasons
 
 
+# Columns of the registry and roster tables whose cell is that column's own
+# value, so a cell that happens to equal an activity title is not a copied CV
+# row: a decision word, a yes/no flag, a count, a date, a programme code (an
+# artwork can be titled "no" or "12"), and the recorded F1–F5 sentences, which
+# are registry text like access_mode. The list is per file, so a column of the
+# same name in another open table is still compared with the titles. A URL in
+# any of these files is still compared with the CV URLs.
+_OPEN_OWN_VALUE_COLUMNS = {
+    "programme_verdicts.csv": frozenset(set(VERDICT_FIELDS) - {"code", "name_ko", "name_en"}),
+    "editions.csv": frozenset({"partial", "declared_size", "collected_first", "collected_last"}),
+    "programme_overlap.csv": frozenset({"programme_a", "programme_b"}),
+}
+
+
 def _open_cv_leaks(
     tables: Mapping[str, tuple[list[str], list[dict[str, str]]]],
     secrets: Mapping[str, set[str]],
@@ -1514,6 +1761,7 @@ def _open_cv_leaks(
     allowed_name_columns = {"name", "aliases", "name_ko", "name_en", "operators", "access_mode", "rules", "city"}
     reasons = []
     for filename, (columns, rows) in tables.items():
+        own = _OPEN_OWN_VALUE_COLUMNS.get(filename, frozenset())
         forbidden = {"title", "title_norm", "origin", "activity_id", "source_id"} & set(columns)
         if forbidden and filename != "programmes.csv":
             reasons.append(f"open/{filename} has CV-row columns {sorted(forbidden)}")
@@ -1549,7 +1797,7 @@ def _open_cv_leaks(
                     "record_depth",
                     "kind",
                     "country",
-                }:
+                } or column in own:
                     continue
                 if _nfc(value) in secrets["titles"]:
                     reasons.append(f"open/{filename} column {column} equals a CV or activity title")
@@ -1663,7 +1911,7 @@ def software_state() -> dict[str, object]:
     copy) or git is not available. The package's own ``__init__.py`` has to
     be a tracked file of that checkout: a copy installed inside some other
     repository's directory would otherwise report that repository's commit.
-    ``dirty`` is true when a tracked file under the checkout's ``src/`` has
+    ``dirty`` is true when a tracked file under the checkout's ``src/`` or ``docs/`` has
     uncommitted changes, so a build from edited code does not pass as the
     commit it names.
     """
@@ -1674,7 +1922,11 @@ def software_state() -> dict[str, object]:
         head = (_git_output(["rev-parse", "HEAD"], package_root) or "").strip()
         if re.fullmatch(r"[0-9a-f]{40,64}", head):
             commit = head
-            status = _git_output(["status", "--porcelain", "--untracked-files=no", "--", ":/src"], package_root)
+            # docs/ as well: the deposit carries copies of the rule documents and says they are
+            # the documents of this commit.
+            status = _git_output(
+                ["status", "--porcelain", "--untracked-files=no", "--", ":/src", ":/docs"], package_root
+            )
             dirty = bool((status or "").strip())
     return {"name": "giye", "version": __version__, "commit": commit, "dirty": dirty}
 
@@ -2088,7 +2340,38 @@ def _code_phrase(settings: ReleaseSettings) -> str:
     return "a code that changes with each release"
 
 
-def _datasheet(stats: dict, settings: ReleaseSettings, version: str, ledger_version: str) -> str:
+def _own_paragraph(text: str) -> str:
+    """An archive's own statement as a README paragraph of its own, or nothing when it is empty."""
+    text = (text or "").strip()
+    return f"\n\n{text}" if text else ""
+
+
+def _rule_documents_sentence(documents: Sequence[str]) -> str:
+    """The README sentence about the copied rule documents. Empty when none was copied.
+
+    The copies keep the software's licence: the dataset licence covers the
+    author's tables and documentation of the data, not the program's files.
+    """
+    if not documents:
+        return ""
+    if len(documents) == 1:
+        return (
+            f"\n\n{_name_list(documents)} is a copy of one of the software's rule documents at the build commit "
+            f"and keeps the software's licence ({SOFTWARE_LICENCE}); the dataset licence does not apply to it."
+        )
+    return (
+        f"\n\n{_name_list(documents)} are copies of the software's rule documents at the build commit "
+        f"and keep the software's licence ({SOFTWARE_LICENCE}); the dataset licence does not apply to them."
+    )
+
+
+def _datasheet(
+    stats: dict,
+    settings: ReleaseSettings,
+    version: str,
+    ledger_version: str,
+    rule_documents: Sequence[str] = (),
+) -> str:
     people = stats["people"]
     licence = settings.licence
     commercial = settings.commercial_use
@@ -2177,12 +2460,15 @@ without a source URL and a collection date is not published.
 | File | Where | What a row is |
 |---|---|---|
 | `programmes.csv` | open | One admitted programme: names, years, how participants are selected (in the language recorded), the verdict, source, organiser credit. |
-| `edition_year.csv` | open | First-timers by programme and year. The table does not give the size of an edition. |
+| `edition_year.csv` | open | First-timers by programme and year. The table does not give the size of an edition; `editions.csv` does. |
 | `entry_generation.csv` | open | Field-entry generation by programme. |
 | `activity_kind_year.csv` | open | CV activity rows by kind and year. |
 | `venue_country_period.csv` | open | Those rows by KR / abroad / unresolved and five-year period. |
 | `record_depth.csv` | open | How full each published person's record is. |
 | `institutions.csv` | open | Venues and funders that the records of at least {settings.k} people name, on any recorded line (education and employment lines included). The count is rounded to 5. |
+| `programme_verdicts.csv` | open | One programme of the registry, admitted or not: names, the recorded decision, the date of the judgement, and the recorded reason against each of the five criteria (F1–F5), with an English translation where the registry holds one. |
+| `editions.csv` | open | One roster edition (a programme and a year): the people on its roster rounded to 5, whether the registry marks the roster as partial, the size the organiser announced with the page that states it, and the first and last collection dates. |
+| `programme_overlap.csv` | open | Two admitted programmes and the people who entered both (staff rows are not counted). The row with the same programme twice is that programme's own entrants. |
 | `stats.json` | open | Headline counts for a paper. |
 | `roster_facts.csv` | request | One published person in one admitted roster edition: `gy_id`, programme, year, source URL, collection date, and `staff` (whether the person's role in that edition was a staff role). |
 | `roster_names.csv` | request | `gy_id`, Korean name, English name, aliases. |
@@ -2193,7 +2479,7 @@ CSV files are UTF-8, with a header and no index column. Column names are
 snake_case. Dates are `YYYY-MM-DD`. `CODEBOOK.md` defines every column of
 both sets. `MANIFEST.json` gives the sha256 and row count of every file in
 `open/` and `request/`, the rule ids, `k`, the git commit of the register's
-source files, and the version and commit of the software that built the files.
+source files, and the version and commit of the software that built the files.{_rule_documents_sentence(rule_documents)}
 
 Cells under {settings.k} people in the CV and record-depth tables are the
 token `suppressed`, never 0. Counts of people in the tables are rounded to the
@@ -2204,12 +2490,16 @@ reveal an exact total.
 A group that is at least 90% one value is `>=90` instead of an exact share.
 First-timers and entry generation do not use that token: a cell under
 {settings.k} is left out, and a larger cell is a rounded integer.
+`programme_overlap.csv` follows the same rule: a pair under {settings.k} is left out.
+In `editions.csv` an edition with fewer than {settings.k} people keeps its row,
+and its `n_people` is `suppressed`. `declared_size` in that file is the
+organiser's own published number and is exact.
 A CV row that the register marks as not publishable is in no open table and
 not in `request/activities.csv`. A row without that mark is kept in both.
 
 ## Rights, licence and credits
 
-{RIGHTS_SCOPE} {RIGHTS_REST}{request_page}.
+{RIGHTS_SCOPE} {RIGHTS_REST}{request_page}.{_own_paragraph(settings.licence_note)}
 
 ## How to cite
 
@@ -2269,14 +2559,14 @@ those rows in its `staff` column.
 A quantile is not published. If a suppressed cell in the CV or record-depth
 tables could be recovered by subtraction, further cells are suppressed until
 it cannot. If it still can, the build stops. The roster is public on
-{host}, so a suppressed cell that anyone could recount from the roster also
-stops the build.
+{host}, so in the first-timer and entry-generation tables a suppressed cell
+that anyone could recount from the roster also stops the build.
 
 ### Distribution
 
 The open record is {_open_licence(settings).short}. The request files are not deposited and
 not redistributed. The author provides them to one recipient under
-`DUA.md`. The pseudonym key is in neither set.
+`DUA.md`. The pseudonym key is in neither set.{_own_paragraph(settings.custody)}
 
 Version (git commit) of the register's source files recorded on this build: `{ledger_version or "not recorded"}`.
 
@@ -2319,10 +2609,79 @@ def _region_values() -> str:
     return ", ".join(parts)
 
 
+def _kind_values() -> str:
+    """Every K1 kind with its one-phrase meaning, in vocabulary order.
+
+    The text is built from ``KINDS`` and ``KIND_MEANINGS`` (giye.normalize.kinds),
+    so the codebook cannot list a kind the software does not write or miss one
+    it does. A kind without a meaning stops the build.
+    """
+    parts = []
+    for kind in KINDS:
+        if kind not in KIND_MEANINGS:
+            raise ReleaseError(f"CODEBOOK.md has no meaning for the activity kind {kind}")
+        parts.append(f"{kind} ({KIND_MEANINGS[kind]})")
+    return "; ".join(parts)
+
+
+# P6 (docs/RULES.md), one line per level, for both record_depth columns.
+_DEPTH_LEVELS = (
+    "One level per published person, the highest the person meets. "
+    "1: on a programme roster and nothing more. "
+    "2: a trace of the person's practice is recorded (a medium named by at least two of the person's public rows, "
+    "or a collected text snippet about the person that describes the work or names a medium). "
+    "3: the record has a link that is not a social-media account, or an active CV source, and no extracted CV rows. "
+    "4: activity rows extracted from the person's CV are in the record."
+)
+
+# What each recorded decision means (giye.collect.frames, docs/RULES.md).
+_DECISION_VALUES = (
+    "included: admitted; the roster is collected and published. "
+    "adjacent: an admitted strand whose listed works do not meet the purpose criterion F1 while the other criteria "
+    "are met; it is published, and marked so analyses can treat it separately. "
+    "excluded: examined and not admitted. "
+    "no_public_roster: the programme publishes no participant list (criterion F4), so there is nothing to collect. "
+    "planned: listed for a verdict that has not been made yet. "
+    "A programme with any of the last three decisions is not collected and has no published roster."
+)
+_REASON_RECORD = (
+    "The registry's recorded reason against this criterion, in the language it was recorded in. "
+    "The software checks that the sentence is there and does not re-decide it."
+)
+_REASON_TRANSLATION = (
+    "English translation of the recorded reason. A translation, not the record: the sentence in the "
+    "column without `_en` is the judgement. Empty when the registry holds no translation."
+)
+_CRITERIA = {
+    "f1_purpose": ("F1", "purpose"),
+    "f2_cohort": ("F2", "cohort"),
+    "f3_korea": ("F3", "territory"),
+    "f4_roster": ("F4", "roster"),
+    "f5_period": ("F5", "period"),
+}
+
+
+def _verdict_codebook_rows() -> list[tuple[str, str, str, str, str]]:
+    name = "open/programme_verdicts.csv"
+    rows = [
+        (name, "code", "string", "frame code", "Registry code. Every programme of the registry has a row, admitted or not, in registry order."),
+        (name, "name_ko", "string", "frames.yml", "Programme name as recorded."),
+        (name, "name_en", "string", "frames.yml", "Programme name as recorded."),
+        (name, "decision", "string", "F1–F5", f"The recorded eligibility decision. {_DECISION_VALUES}"),
+        (name, "judged_at", "string", "F1–F5", "The date the registry records for the judgement, as recorded. Empty when none is recorded."),
+    ]
+    for column, (rule, word) in _CRITERIA.items():
+        rows.append((name, column, "string", rule, f"Criterion {rule} ({word}). {_REASON_RECORD}"))
+    for column, (rule, word) in _CRITERIA.items():
+        rows.append((name, f"{column}_en", "string", rule, f"Criterion {rule} ({word}). {_REASON_TRANSLATION}"))
+    return rows
+
+
 def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
     regions = _region_values()
+    kinds = _kind_values()
     rows = [
-        ("open/programmes.csv", "code", "string", "frame code", "Admitted frames only. Excluded, planned and no_public_roster are absent."),
+        ("open/programmes.csv", "code", "string", "frame code", "Admitted frames only. Excluded, planned and no_public_roster are absent here; programme_verdicts.csv lists every programme."),
         ("open/programmes.csv", "name_ko", "string", "frames.yml", "Programme name as recorded."),
         ("open/programmes.csv", "name_en", "string", "frames.yml", "Programme name as recorded."),
         ("open/programmes.csv", "years_covered", "string", "frames.yml", "The frame's years_covered text, not a computed min–max."),
@@ -2350,7 +2709,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/entry_generation.csv", "n_people", "string", "D4, D5", "Distinct people, rounded to 5. A cell under k is omitted."),
         ("open/entry_generation.csv", "share", "string", "D3, D4", f"Integer percent of that programme's entrants, including omitted cells, or >=90. {_SHARE_FROM_ROUNDED} Never suppressed."),
         ("open/entry_generation.csv", "suppressed", "string", "D5", "no. Same staff-adjusted rule as edition_year.csv."),
-        ("open/activity_kind_year.csv", "activity_kind", "string", "K1", "Kind of a CV-origin activity row, or unresolved. publishable no is dropped. A missing publishable is kept, as in request/activities.csv."),
+        ("open/activity_kind_year.csv", "activity_kind", "string", "K1", f"Kind of a CV-origin activity row, or unresolved (the row has no kind). Values: {kinds}. publishable no is dropped. A missing publishable is kept, as in request/activities.csv."),
         ("open/activity_kind_year.csv", "year", "string", "K1", "Year of the CV row, or undated."),
         ("open/activity_kind_year.csv", "n_people", "string", "D1, D4", "Distinct people with such a row. The cell is suppressed when this is under k, even if n_rows is large."),
         ("open/activity_kind_year.csv", "n_rows", "string", "D4", "CV rows. Additive across kinds and years. Rounded, or suppressed with the cell."),
@@ -2362,7 +2721,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/venue_country_period.csv", "n_rows", "string", "D4", "CV rows. Additive across the three groups and, with kind × year, across a period."),
         ("open/venue_country_period.csv", "share", "string", "D3, D4", f"Integer percent of the CV rows in that period, >=90, or suppressed. It is suppressed whenever any cell of that period is unpublished, also on a row whose own count is published. {_SHARE_FROM_ROUNDED}"),
         ("open/venue_country_period.csv", "suppressed", "string", "D1, D5", "yes, no, or bound (the share is given as the bound >=90)."),
-        ("open/record_depth.csv", "record_depth", "string", "P6", "1 roster only, 2 practice trace, 3 link or active CV source, 4 standing CV extraction."),
+        ("open/record_depth.csv", "record_depth", "string", "P6", _DEPTH_LEVELS),
         ("open/record_depth.csv", "n_people", "string", "D1, D4", "The levels partition published people."),
         ("open/record_depth.csv", "share", "string", "D3, D4", f"Integer percent of published people, >=90, or suppressed. {_SHARE_FROM_ROUNDED}"),
         ("open/record_depth.csv", "suppressed", "string", "D1, D5", "yes, no, or bound (the share is given as the bound >=90). The people total is a published margin, so a single suppressed level forces another level to be suppressed."),
@@ -2375,6 +2734,18 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("open/institutions.csv", "kr_region", "string", "G1–G6", f"Korean region of the entity. Empty when it has none or is outside Korea. Values: {regions}."),
         ("open/institutions.csv", "n_artists", "string", "D4", "Distinct people with any recorded line that names the institution, whether or not the line is released (education and employment lines count), rounded to 5. The threshold uses the unrounded count."),
         ("open/institutions.csv", "rules", "string", "V1–V12, G7–G13", "Rule ids that built the entity, as venues.csv records them."),
+        *_verdict_codebook_rows(),
+        ("open/editions.csv", "programme", "string", "F1–F5", "Registry code of the programme."),
+        ("open/editions.csv", "year", "string", "R1", "Edition year from the membership code, or undated for the roster rows of a programme whose code carries no year. One row per programme and year that has at least one published person on its roster."),
+        ("open/editions.csv", "n_people", "string", "D1, D4", "Distinct published people on the roster of that edition, in any role (staff rows are counted), rounded to 5. The token suppressed when the count is under k; the row is kept because its other columns describe the edition."),
+        ("open/editions.csv", "partial", "string", "F4", "yes when the registry marks the roster of that edition as partial: it was collected from a source that names only some of the participants. Otherwise no."),
+        ("open/editions.csv", "declared_size", "string", "F4", "The number the organiser announced for that edition, exact, as the registry records it. It may count teams or works rather than people. Empty when the registry records none."),
+        ("open/editions.csv", "declared_size_source", "string", "F4", "The page that states declared_size. Empty when there is none."),
+        ("open/editions.csv", "collected_first", "string", "published_ids", "Earliest collection date (YYYY-MM-DD) among that edition's roster rows. Empty when no row has a date in that form."),
+        ("open/editions.csv", "collected_last", "string", "published_ids", "Latest collection date (YYYY-MM-DD) among that edition's roster rows. Empty when no row has a date in that form."),
+        ("open/programme_overlap.csv", "programme_a", "string", "F1–F5", "Registry code of an admitted programme. Each pair is written once, with programme_a before or equal to programme_b in code order."),
+        ("open/programme_overlap.csv", "programme_b", "string", "F1–F5", "Registry code of an admitted programme. On a row where it equals programme_a, n_people is that programme's own entrants."),
+        ("open/programme_overlap.csv", "n_people", "string", "R1, D1, D4", "Distinct published people with a non-staff roster row in both programmes, rounded to 5. Staff rows (the role test of R1) are not counted. A pair under k is omitted, so this is never suppressed and never 0. Not additive: a person in three programmes is in three pairs, and the rows of a programme do not sum to its own count."),
         ("request/roster_facts.csv", "gy_id", "string", "published id", "The person's permanent id, as on the site. Absent from people.csv and activities.csv."),
         ("request/roster_facts.csv", "frame_code", "string", "roster edition", "Membership code, usually PROGRAMME-YYYY."),
         ("request/roster_facts.csv", "programme", "string", "F1–F5", "Registry code of an admitted frame (included or adjacent)."),
@@ -2389,7 +2760,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         ("request/people.csv", "pseudonym", "string", "release.pseudonym", "ps plus 32 hex characters. Random per release, or HMAC-SHA256 of the ledger id when stable_hmac."),
         ("request/people.csv", "entry_year", "string", "R1", "Earliest non-staff roster year. Empty when none is dated. No name, no gy_id."),
         ("request/people.csv", "entry_generation", "string", "R2", "GEN-<year> or GEN-UNDATED."),
-        ("request/people.csv", "record_depth", "string", "P6", "1–4."),
+        ("request/people.csv", "record_depth", "string", "P6", f"1–4. {_DEPTH_LEVELS}"),
         ("request/people.csv", "programmes", "string", "F1–F5", "Admitted programme codes, sorted, joined by `|`."),
         ("request/people.csv", "team", "string", "T1", "1 when the roster row is a team or group, else 0. A team that a roster lists under one name is one entry."),
     ]
@@ -2412,7 +2783,7 @@ def _codebook_rows(ipw: bool) -> list[tuple[str, str, str, str, str]]:
         [
         ("request/activities.csv", "pseudonym", "string", "release.pseudonym", "Same token as people.csv."),
         ("request/activities.csv", "year", "string", "K1", "Four-digit year, or empty."),
-        ("request/activities.csv", "activity_kind", "string", "K1", "Kind. The file has only channel activity, so education, employment and the other off-list kinds appear only when K1 left them on that channel."),
+        ("request/activities.csv", "activity_kind", "string", "K1", f"Kind of the row. Values: {kinds}. The file has only channel activity, so education, employment and the other off-list kinds appear only when K1 left them on that channel."),
         ("request/activities.csv", "activity_channel", "string", "K1", "Always activity. Background, hidden, and publishable no are not written. A missing publishable is kept."),
         ("request/activities.csv", "venue_id", "string", "P3, D1", "Empty unless the venue is in institutions.csv."),
         ("request/activities.csv", "venue_country", "string", "V1", "Country code, or empty."),
@@ -2447,14 +2818,41 @@ def _ipw_codebook_note(method: str) -> list[str]:
     ]
 
 
-def _rules_pointer(repository_url: str = "", commit: str = "") -> str:
+# What each copied rule document defines, for the codebook's pointer.
+_RULE_DOCUMENT_SCOPE = {
+    "RULES.md": "the rule ids",
+    "CAREER.md": "D1–D5",
+    "EXPLORE.md": "R1–R2",
+    "RELEASE.md": "REL-GEO and the CV weight, IPW",
+    "EVALUATION.md": "how the automatic steps were checked",
+}
+
+
+def _rule_copies_pointer(documents: Sequence[str]) -> str:
+    """The sentence that names the rule documents copied into ``open/``. Empty when none was."""
+    named = [f"`{name}` ({_RULE_DOCUMENT_SCOPE[name]})" for name in documents if name in _RULE_DOCUMENT_SCOPE]
+    if not named:
+        return ""
+    listed = named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
+    return f"The open record holds copies of the software's rule documents, where the rule ids are defined: {listed}. "
+
+
+def _rules_pointer(repository_url: str = "", commit: str = "", documents: Sequence[str] = ()) -> str:
     """The codebook sentence that says where the rule ids are defined.
+
+    When rule documents were copied into ``open/`` (``documents``), they are
+    named first: a reader of the deposit has them at hand, and they do not
+    depend on the repository staying where it is. The permalink follows.
 
     With a repository URL and the commit of this build, the sentence is the
     permalink of docs/RULES.md at that commit, so a reader gets the rules as
     they were when the files were built. Without a commit it names the
     repository. Without a repository URL it names the path only.
     """
+    return _rule_copies_pointer(documents) + _repository_pointer(repository_url, commit)
+
+
+def _repository_pointer(repository_url: str, commit: str) -> str:
     repository = (repository_url or "").rstrip("/")
     # D1–D5 are defined in docs/CAREER.md and R1–R2 in docs/EXPLORE.md; the
     # sentence named CAREER.md for both until a reader of the deposit looked.
@@ -2484,8 +2882,8 @@ def _codebook_text(
         "",
         preamble.rstrip(),
         "",
-        "Types are the types of the cells. A count cell is a string because a CV or",
-        "record-depth cell may be `suppressed` or `>=90` rather than a number.",
+        "Types are the types of the cells. A count cell is a string because a CV,",
+        "record-depth or edition cell may be `suppressed` or `>=90` rather than a number.",
         rules_pointer or _rules_pointer(),
         "",
         "The register marks some CV rows as not publishable. Such a row is in neither",
@@ -2757,7 +3155,10 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
             "Programme, institution and summary tables for programmes in the Korean media-art "
             "field. Summary tables cover first entry, activity kind, country of activity and how "
             "complete each record is, after cells under 10 people are removed and counts are rounded to five. "
-            "Institutions that the records of at least 10 people name are included. Person-level files (roster rows, names "
+            "Institutions that the records of at least 10 people name are included. The record also lists every programme "
+            "that was examined, with the recorded decision and the reasons against the five eligibility criteria, each "
+            "roster edition with its rounded size, and how many people entered two programmes. "
+            "Person-level files (roster rows, names "
             f"and career rows) are not deposited; researchers request them at {request}. "
             + RIGHTS_SCOPE
             + " "
@@ -2781,6 +3182,24 @@ def _zenodo_record(version: str, settings: ReleaseSettings) -> dict:
     if not record["publication_date"]:
         del record["publication_date"]
     return record
+
+
+def _manifest_note(copied: Sequence[str], missing: Sequence[str]) -> str:
+    """The manifest's note: what the digests cover, and which rule documents were or were not copied."""
+    note = "sha256 covers every file in open/ and request/ except the two copies of this manifest."
+    if copied:
+        note += (
+            f" Copied from the software's docs/ into open/, bytes unchanged, under its licence ({SOFTWARE_LICENCE}): "
+            + ", ".join(copied)
+            + "."
+        )
+    if missing:
+        note += (
+            " Not copied, because the build did not run from a checkout that has the document: "
+            + ", ".join(f"docs/{name}" for name in missing)
+            + "."
+        )
+    return note
 
 
 @dataclass
@@ -2835,6 +3254,12 @@ def build_release(
     # publishes that roster, so it is the attacker's auxiliary data even though
     # roster_facts.csv is only in request/.
     edition_rows, generation_rows = _entrant_tables(population, k)
+    # Registry and roster tables added after the mock journal review (2026-12-14): what
+    # was examined and why, how large each edition is, and how programmes share people.
+    verdict_rows = _programme_verdicts(population)
+    roster_edition_rows = _editions(population, roster, k)
+    overlap_rows = _programme_overlap(population, k)
+    rule_documents, missing_documents = _rule_documents()
     kind_rows, country_rows, kind_cells, _country_cells, by_kind = _cv_tables(config, population, k)
     depth_rows, _depth_cells = _depth_table(depths, k, publish_total=publish_people_total)
     institution_fields, institutions, institution_ids = _institutions(config, k)
@@ -2878,7 +3303,15 @@ def build_release(
         "event_link",
         "origin_type",
     ]
-    for fields in (edition_fields, generation_fields, kind_fields, country_fields, depth_fields):
+    for fields in (
+        edition_fields,
+        generation_fields,
+        kind_fields,
+        country_fields,
+        depth_fields,
+        EDITION_FIELDS,
+        OVERLAP_FIELDS,
+    ):
         bad = AGGREGATE_FORBIDDEN & set(fields)
         if bad:
             raise ReleaseError(f"D5: an aggregate column could hold an identifier: {', '.join(sorted(bad))}")
@@ -2914,7 +3347,12 @@ def build_release(
         "venue_country_period.csv": (country_fields, country_rows),
         "record_depth.csv": (depth_fields, depth_rows),
         "institutions.csv": (institution_fields, institutions),
+        "programme_verdicts.csv": (VERDICT_FIELDS, verdict_rows),
+        "editions.csv": (EDITION_FIELDS, roster_edition_rows),
+        "programme_overlap.csv": (OVERLAP_FIELDS, overlap_rows),
     }
+    if set(open_tables) != set(OPEN_FILES):
+        raise ReleaseError("the open tables written are not the tables OPEN_FILES names")
     request_tables = {
         "roster_facts.csv": (roster_fields, roster),
         "roster_names.csv": (ROSTER_NAME_FIELDS, roster_names),
@@ -2951,9 +3389,9 @@ def build_release(
     )
     ledger_version = _ledger_version(config)
     software = software_state()
-    rules_pointer = _rules_pointer(settings.repository_url, str(software["commit"]))
+    rules_pointer = _rules_pointer(settings.repository_url, str(software["commit"]), list(rule_documents))
     open_texts = {
-        "README.md": _datasheet(stats, settings, version, ledger_version),
+        "README.md": _datasheet(stats, settings, version, ledger_version, list(rule_documents)),
         "LICENSE": _license_notice(version, settings),
         "CITATION.cff": _citation_cff(version, settings),
         "CODEBOOK.md": _codebook(ipw_on, settings.ipw_method, rules_pointer),
@@ -2970,6 +3408,9 @@ def build_release(
     _assert_clear(
         open_name_leaks(
             open_tables,
+            # The copied rule documents are not read here. They are the software's own published
+            # text, not derived from the register, and their ordinary words (a model's name, column
+            # words) equal name tokens. The identifier and hidden-person scans still read them.
             {**open_texts, "stats.json": json.dumps(stats, ensure_ascii=False)},
             published_name_tokens,
             creator_given=settings.creator_given,
@@ -3013,6 +3454,9 @@ def build_release(
             write_text_atomic(tmp / "open" / name, text)
         for name, text in request_texts.items():
             write_text_atomic(tmp / "request" / name, text)
+        # Bytes unchanged: the copy has to be the document the commit holds, not a re-encoded text.
+        for name, content in rule_documents.items():
+            (tmp / "open" / name).write_bytes(content)
         # The paper's number source lives in the open record so the deposit carries it.
         _write_json(tmp / "open" / "stats.json", stats)
         _write_json(tmp / "zenodo" / "open.zenodo.json", open_zenodo)
@@ -3041,7 +3485,7 @@ def build_release(
             "pseudonym": settings.pseudonym,
             "commercial_use": settings.commercial_use,
             "tiers": {"open": "zenodo", "request": REQUEST_TIER},
-            "note": "sha256 covers every file in open/ and request/ except the two copies of this manifest.",
+            "note": _manifest_note(list(rule_documents), missing_documents),
             "counts": {name: manifest_files[name]["rows"] for name in manifest_files if name.endswith(".csv")},
             "files": manifest_files,
         }

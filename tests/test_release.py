@@ -14,6 +14,7 @@ from urllib.parse import quote
 import pytest
 
 import giye
+from giye.collect.frames import load_frames
 from giye.config import ConfigWarning, ReleaseSettings, load
 from giye.export import release
 from giye.export.release import (
@@ -41,6 +42,7 @@ from giye.ledger.schemas import (
     empty_row,
 )
 from giye.normalize.gazetteer import KR_REGION
+from giye.normalize.kinds import KIND_MEANINGS, KINDS
 
 ROOT = Path(__file__).resolve().parents[1]
 _REAL_GIT_OUTPUT = release._git_output
@@ -50,6 +52,16 @@ _REAL_GIT_OUTPUT = release._git_output
 def _no_git(monkeypatch: pytest.MonkeyPatch) -> None:
     """Builds in this file see no git checkout, so no test depends on the state of this repository."""
     monkeypatch.setattr(release, "_git_output", lambda arguments, cwd: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_docs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Builds in this file copy no rule document unless a test names a docs directory.
+
+    Like ``_no_git``: a test about a table must not depend on what the
+    documents of this repository happen to say.
+    """
+    monkeypatch.setattr(release, "_source_checkout_docs", lambda: None)
 
 
 TITLE = "Untitled Example Work"
@@ -625,7 +637,9 @@ def test_open_files_have_no_person_column_and_no_person_id(tmp_path: Path):
         assert "GY-0" not in text, path.name
         if path.suffix == ".csv":
             header = set(text.splitlines()[0].split(","))
-            allowed = {"name_ko", "name_en"} if path.name == "programmes.csv" else set()
+            # The programme's own name, on the two programme tables only.
+            programme_tables = {"programmes.csv", "programme_verdicts.csv"}
+            allowed = {"name_ko", "name_en"} if path.name in programme_tables else set()
             assert not (header & person_columns) - allowed, path.name
     assert "GY-0" not in (output / "zenodo" / "open.zenodo.json").read_text(encoding="utf-8")
     assert "GY-000001" in (output / "request" / "roster_facts.csv").read_text(encoding="utf-8")
@@ -1568,7 +1582,7 @@ def _fake_git(status: str):
         if arguments[0] == "rev-parse":
             return COMMIT + "\n"
         if arguments[0] == "status":
-            assert "--untracked-files=no" in arguments and arguments[-1] == ":/src"
+            assert "--untracked-files=no" in arguments and arguments[-2:] == [":/src", ":/docs"]
             return status
         raise AssertionError(arguments)
 
@@ -1651,3 +1665,505 @@ def test_codebook_defines_the_coded_values(tmp_path: Path):
     request_readme = (output / "request" / "README.md").read_text(encoding="utf-8")
     assert "`staff`" in request_readme
     assert "`staff`" in (output / "open" / "README.md").read_text(encoding="utf-8")
+
+
+# The registry and roster tables (programme_verdicts, editions, programme_overlap).
+
+WORKING_NOTE = "Working remark that stays out of the release."
+SIZE_SOURCE = "https://example.org/alpha/2020/announcement"
+ALPHA_EN = {
+    "f1_purpose_en": "Translated purpose of Alpha.",
+    "f2_cohort_en": "Translated   cohort\n        of Alpha.",
+    "f3_korea_en": "Translated territory of Alpha.",
+    "f4_roster_en": "Translated roster of Alpha.",
+    "f5_period_en": "Translated period of Alpha.",
+}
+GAMMA_FRAME = f"""
+  - code: EXAMPLE-GAMMA
+    name_en: Example Gamma
+    name_ko: 예시 감마
+    source_url: https://example.org/gamma
+    years_covered: "2015-2018"
+    notes: {WORKING_NOTE}
+    eligibility:
+      decision: included
+      judged_at: 2026-09-20
+      f1_purpose: The page states the field.
+      f2_cohort: Members are selected by a jury.
+      f3_territory: Held in the configured territory.
+      f4_roster: The members page is public.
+      f5_period: Editions from 2015 to 2018.
+"""
+
+
+def _write_registry_ledger(tmp_path: Path) -> Path:
+    """The base ledger plus a second and a third programme, one staff role and registry keys.
+
+    EXAMPLE-ALPHA 2020 has 12 people, one row collected later, a declared
+    size and English reasons. EXAMPLE-ALPHA 2021 has 3 people and is marked
+    partial. EXAMPLE-BETA 2022 has people 1–13, person 1 as a juror.
+    EXAMPLE-GAMMA has 4 people on a membership code without a year.
+    """
+    _write_ledger(tmp_path)
+    config_path = _config(tmp_path)
+    frames = tmp_path / "frames.yml"
+    text = frames.read_text(encoding="utf-8")
+    alpha_keys = (
+        "    partial_editions: [2021]\n"
+        "    roster_size_declared_by_edition:\n"
+        f"      2020: {{size: 14, source: {SIZE_SOURCE}}}\n"
+    )
+    text = text.replace("    years_covered: \"2020-2021\"\n", "    years_covered: \"2020-2021\"\n" + alpha_keys, 1)
+    translations = "".join(f"      {key}: \"{value}\"\n" for key, value in ALPHA_EN.items())
+    text = text.replace(
+        "      f5_period: Editions in 2020 and 2021.\n",
+        "      f5_period: Editions in 2020 and 2021.\n      judged_at: \"2026-09-20\"\n" + translations,
+        1,
+    )
+    assert "partial_editions" in text and "f3_korea_en" in text
+    frames.write_text(text.rstrip("\n") + GAMMA_FRAME, encoding="utf-8")
+    membership = tmp_path / "data" / "ledger" / "frame_membership.csv"
+    rows = _rows(membership)
+    # One roster row of the 2020 edition was collected later, with a timestamp.
+    late = next(row for row in rows if row["ledger_id"] == "LED-0012" and row["frame_code"] == "EXAMPLE-ALPHA-2020")
+    late["collected_at"] = "2020-07-15T09:00:00Z"
+    for number in range(1, 14):
+        rows.append(
+            empty_row(
+                MEMBERSHIP_FIELDS,
+                ledger_id=f"LED-{number:04d}",
+                frame_code="EXAMPLE-BETA-2022",
+                source_url="https://example.org/beta/2022",
+                collected_at="2022-03-01",
+            )
+        )
+    for number in range(1, 5):
+        rows.append(
+            empty_row(
+                MEMBERSHIP_FIELDS,
+                ledger_id=f"LED-{number:04d}",
+                frame_code="EXAMPLE-GAMMA",
+                source_url="https://example.org/gamma",
+                collected_at="2018-01-05",
+            )
+        )
+    write_csv(path=membership, fields=MEMBERSHIP_FIELDS, rows=rows)
+    _append(
+        tmp_path / "data" / "ledger" / "activities.csv",
+        [
+            empty_row(
+                ACTIVITIES_FIELDS,
+                activity_id="act-jury",
+                ledger_id="LED-0001",
+                title="Jury Role Title",
+                year="2022",
+                activity_type="other",
+                origin="EXAMPLE-BETA-2022",
+                role="jury",
+                publishable="yes",
+            )
+        ],
+    )
+    return config_path
+
+
+def test_programme_verdicts_list_every_registry_entry_with_reasons_and_no_notes(tmp_path: Path):
+    config_path = _write_registry_ledger(tmp_path)
+    output = build_release(load(config_path), "verdicts", rng=random.Random(1)).output
+    verdicts = _rows(output / "open" / "programme_verdicts.csv")
+    assert list(verdicts[0]) == [
+        "code",
+        "name_ko",
+        "name_en",
+        "decision",
+        "judged_at",
+        "f1_purpose",
+        "f2_cohort",
+        "f3_korea",
+        "f4_roster",
+        "f5_period",
+        "f1_purpose_en",
+        "f2_cohort_en",
+        "f3_korea_en",
+        "f4_roster_en",
+        "f5_period_en",
+    ]
+    # Registry order, and the programmes that were not admitted are there too.
+    assert [row["code"] for row in verdicts] == ["EXAMPLE-ALPHA", "EXAMPLE-BETA", "EXAMPLE-SKIP", "EXAMPLE-GAMMA"]
+    assert [row["decision"] for row in verdicts] == ["included", "adjacent", "excluded", "included"]
+    alpha, beta, skip, gamma = verdicts
+    assert alpha["name_ko"] == "예시 알파" and alpha["name_en"] == "Example Alpha"
+    assert alpha["judged_at"] == "2026-09-20" and gamma["judged_at"] == "2026-09-20" and beta["judged_at"] == ""
+    assert alpha["f2_cohort"] == "Residents are selected by an open call and a jury."
+    assert alpha["f3_korea"] == "Held in the configured territory."
+    assert skip["f4_roster"] == "No participant list is published."
+    # The translations are written when the registry holds them, with whitespace collapsed.
+    assert alpha["f1_purpose_en"] == "Translated purpose of Alpha."
+    assert alpha["f2_cohort_en"] == "Translated cohort of Alpha."
+    assert alpha["f3_korea_en"] == "Translated territory of Alpha."
+    assert alpha["f5_period_en"] == "Translated period of Alpha."
+    # A frame without them still loads and has empty cells.
+    for row in (beta, skip, gamma):
+        assert [row[f"{column}_en"] for column in ("f1_purpose", "f2_cohort", "f3_korea", "f4_roster", "f5_period")] == [""] * 5
+    # Working remarks (eligibility.note and the frame's notes) are in no open file.
+    open_text = _text(output / "open")
+    for remark in ("Adjacent because F1 is not met.", "Excluded because F2 and F4 fail.", WORKING_NOTE):
+        assert remark not in open_text
+    assert "note" not in verdicts[0] and "notes" not in verdicts[0]
+    # programmes.csv still lists the admitted programmes only.
+    assert {row["code"] for row in _rows(output / "open" / "programmes.csv")} == {
+        "EXAMPLE-ALPHA",
+        "EXAMPLE-BETA",
+        "EXAMPLE-GAMMA",
+    }
+
+
+def test_editions_round_suppress_and_carry_the_registry_facts(tmp_path: Path):
+    config_path = _write_registry_ledger(tmp_path)
+    result = build_release(load(config_path), "editions", rng=random.Random(1))
+    output = result.output
+    editions = _rows(output / "open" / "editions.csv")
+    assert list(editions[0]) == [
+        "programme",
+        "year",
+        "n_people",
+        "partial",
+        "declared_size",
+        "declared_size_source",
+        "collected_first",
+        "collected_last",
+    ]
+    by_key = {(row["programme"], row["year"]): row for row in editions}
+    assert list(by_key) == [
+        ("EXAMPLE-ALPHA", "2020"),
+        ("EXAMPLE-ALPHA", "2021"),
+        ("EXAMPLE-BETA", "2022"),
+        ("EXAMPLE-GAMMA", "undated"),
+    ]
+    # The dated rows are the editions stats.json counts; the undated row is one more.
+    assert result.stats["editions"] == 3
+    # 12 people, rounded to 5. The declared size is the organiser's own number and is exact.
+    assert by_key[("EXAMPLE-ALPHA", "2020")] == {
+        "programme": "EXAMPLE-ALPHA",
+        "year": "2020",
+        "n_people": "10",
+        "partial": "no",
+        "declared_size": "14",
+        "declared_size_source": SIZE_SOURCE,
+        "collected_first": "2020-06-01",
+        "collected_last": "2020-07-15",
+    }
+    # 3 people: under k the count is the token and the row stays, with the partial flag.
+    assert by_key[("EXAMPLE-ALPHA", "2021")] == {
+        "programme": "EXAMPLE-ALPHA",
+        "year": "2021",
+        "n_people": "suppressed",
+        "partial": "yes",
+        "declared_size": "",
+        "declared_size_source": "",
+        "collected_first": "2021-06-01",
+        "collected_last": "2021-06-01",
+    }
+    # Every role is counted: 13 people with the juror, so 15 and not the 10 of the 12 entrants.
+    assert by_key[("EXAMPLE-BETA", "2022")]["n_people"] == "15"
+    assert by_key[("EXAMPLE-BETA", "2022")]["partial"] == "no"
+    undated = by_key[("EXAMPLE-GAMMA", "undated")]
+    assert undated["n_people"] == "suppressed" and undated["collected_first"] == "2018-01-05"
+    # An edition, not a person: no per-person source and no person column.
+    text = (output / "open" / "editions.csv").read_text(encoding="utf-8")
+    assert "https://example.org/alpha/2020," not in text and "https://example.org/beta/2022" not in text
+    assert all(row["n_people"] in {"suppressed", "10", "15"} for row in editions)
+    manifest = json.loads((output / "open" / "MANIFEST.json").read_text(encoding="utf-8"))
+    assert manifest["counts"]["open/editions.csv"] == 4
+    assert manifest["counts"]["open/programme_verdicts.csv"] == 4
+    assert manifest["files"]["open/editions.csv"]["sha256"] == hashlib.sha256(text.encode("utf-8")).hexdigest()
+    readme = (output / "open" / "README.md").read_text(encoding="utf-8")
+    for name in ("programme_verdicts.csv", "editions.csv", "programme_overlap.csv"):
+        assert f"| `{name}` | open |" in readme
+        assert name in release.OPEN_FILES
+    assert "its `n_people` is `suppressed`" in readme
+    description = json.loads((output / "zenodo" / "open.zenodo.json").read_text(encoding="utf-8"))["description"]
+    assert "every programme that was examined" in description and "roster edition" in description
+
+
+def test_programme_overlap_counts_non_staff_people_and_omits_pairs_under_k(tmp_path: Path):
+    config_path = _write_registry_ledger(tmp_path)
+    output = build_release(load(config_path), "overlap", rng=random.Random(1)).output
+    overlap = _rows(output / "open" / "programme_overlap.csv")
+    assert list(overlap[0]) == ["programme_a", "programme_b", "n_people"]
+    # Alpha has 15 entrants. Beta has 13 roster rows and 12 entrants (the juror is staff): 12 rounds
+    # to 10, where the 13 with the juror would round to 15. The two share those 12 entrants.
+    assert [(row["programme_a"], row["programme_b"], row["n_people"]) for row in overlap] == [
+        ("EXAMPLE-ALPHA", "EXAMPLE-ALPHA", "15"),
+        ("EXAMPLE-ALPHA", "EXAMPLE-BETA", "10"),
+        ("EXAMPLE-BETA", "EXAMPLE-BETA", "10"),
+    ]
+    # Gamma has 4 people: its own row and its pairs are under k and are left out, not suppressed.
+    text = (output / "open" / "programme_overlap.csv").read_text(encoding="utf-8")
+    assert "EXAMPLE-GAMMA" not in text and "suppressed" not in text
+    assert all(row["programme_a"] <= row["programme_b"] for row in overlap)
+    # The entry tables stay a staff-adjusted group-by without the token (D5).
+    for name in ("edition_year.csv", "entry_generation.csv"):
+        assert "suppressed" not in {row["n_people"] for row in _rows(output / "open" / name)}
+    codebook = (output / "open" / "CODEBOOK.md").read_text(encoding="utf-8")
+    line = next(row for row in codebook.splitlines() if row.startswith("| `open/programme_overlap.csv` | `n_people`"))
+    assert "Staff rows" in line and "under k is omitted" in line and "Not additive" in line
+
+
+def test_registry_tables_pass_the_open_checks_and_a_person_id_in_a_reason_stops_the_build(tmp_path: Path):
+    """REL-GEO and the name scan read the new tables like every other open file."""
+    assert open_person_level_leaks({"programme_verdicts.csv": ["code", "name_ko", "name_en", "decision"]}, {}) == []
+    assert open_person_level_leaks({"editions.csv": ["programme", "name_ko"]}, {}) == [
+        "open/editions.csv has person-level columns ['name_ko']"
+    ]
+    assert open_person_level_leaks({"programme_overlap.csv": ["programme_a", "gy_id"]}, {}) == [
+        "open/programme_overlap.csv has person-level columns ['gy_id']"
+    ]
+    config_path = _write_registry_ledger(tmp_path)
+    frames = tmp_path / "frames.yml"
+    original = frames.read_text(encoding="utf-8")
+    # A reason of a programme that was not admitted reaches open/ only through programme_verdicts.csv.
+    frames.write_text(
+        original.replace("No participant list is published.", "No list is published, see GY-000003."), encoding="utf-8"
+    )
+    with pytest.raises(ReleaseError, match="REL-GEO: open/programme_verdicts.csv contains a person id"):
+        build_release(load(config_path), "verdict-id", rng=random.Random(1))
+    frames.write_text(
+        original.replace("Translated roster of Alpha.", "Example Person 02 is on the roster of Alpha."), encoding="utf-8"
+    )
+    # The reasons are registry prose about programmes. They name institutions and use nouns that
+    # are also team names, so the name scan does not read them (_OPEN_NAME_SKIP); the identifier
+    # scan above still does.
+    build_release(load(config_path), "verdict-name", rng=random.Random(1))
+    assert not (tmp_path / "data" / "release" / "verdict-id").exists()
+    assert (tmp_path / "data" / "release" / "verdict-name" / "open" / "programme_verdicts.csv").is_file()
+
+
+def test_frame_loader_reads_optional_translations_and_partial_editions(tmp_path: Path):
+    config_path = _write_registry_ledger(tmp_path)
+    frames = tmp_path / "frames.yml"
+    registry = load_frames(frames)
+    alpha = registry.by_code("EXAMPLE-ALPHA")
+    beta = registry.by_code("EXAMPLE-BETA")
+    assert alpha is not None and beta is not None
+    assert alpha.partial_editions == ("2021",)
+    # f3_korea_en is the alias of f3_territory_en, as f3_korea is of f3_territory.
+    assert alpha.eligibility.f3_territory_en == "Translated territory of Alpha."
+    assert alpha.eligibility.f1_purpose_en == "Translated purpose of Alpha."
+    assert beta.partial_editions == ()
+    assert (beta.eligibility.f1_purpose_en, beta.eligibility.f3_territory_en, beta.eligibility.f5_period_en) == ("", "", "")
+    original = frames.read_text(encoding="utf-8")
+    # Integers and strings are both years; the result is sorted strings without repeats.
+    frames.write_text(original.replace("partial_editions: [2021]", 'partial_editions: ["2021", 2020, 2021]'), encoding="utf-8")
+    assert load_frames(frames).by_code("EXAMPLE-ALPHA").partial_editions == ("2020", "2021")
+    for bad in ("partial_editions: 2021", "partial_editions: {2021: true}", "partial_editions: [21]", "partial_editions: [true]"):
+        frames.write_text(original.replace("partial_editions: [2021]", bad), encoding="utf-8")
+        with pytest.raises(ValueError, match="EXAMPLE-ALPHA: partial_editions"):
+            load_frames(frames)
+    assert config_path.is_file()
+
+
+def test_readme_copies_the_custody_and_licence_statements_only_when_set(tmp_path: Path):
+    _write_ledger(tmp_path)
+    plain = build_release(load(_config(tmp_path)), "plain", rng=random.Random(1)).output
+    custody = "The request files are kept by the Example Archive office and are deleted when a person withdraws."
+    reason = "The licence is non-commercial because the Example Archive describes living people."
+    config = load(
+        _config(
+            tmp_path,
+            f"""
+custody = "{custody}"
+licence_note = "  {reason}  "
+""",
+        )
+    )
+    assert config.release.custody == custody and config.release.licence_note == reason
+    readme = (build_release(config, "stated", rng=random.Random(1)).output / "open" / "README.md").read_text(encoding="utf-8")
+    plain_readme = (plain / "open" / "README.md").read_text(encoding="utf-8")
+    assert load(_config(tmp_path)).release.custody == "" and load(_config(tmp_path)).release.licence_note == ""
+    assert custody not in plain_readme and reason not in plain_readme
+
+    def section(text: str, heading: str) -> str:
+        return text.split(f"{heading}\n", 1)[1].split("\n#", 1)[0]
+
+    # Each statement is a paragraph of its own in its section, and nowhere else.
+    assert f"\n\n{custody}\n\n" in section(readme, "### Distribution")
+    assert f"\n\n{reason}\n" in section(readme, "## Rights, licence and credits")
+    assert readme.count(custody) == 1 and readme.count(reason) == 1
+    # Without the settings the two sections are what they were.
+    assert section(readme, "### Distribution").replace(f"\n\n{custody}", "") == section(plain_readme, "### Distribution")
+    assert section(readme, "## Rights, licence and credits").replace(f"\n\n{reason}", "") == section(
+        plain_readme, "## Rights, licence and credits"
+    )
+    for line in ("custody = 3", "licence_note = false"):
+        with pytest.raises(TypeError):
+            load(_config(tmp_path, line))
+    production = load(ROOT / "deploy" / "giye.production.toml")
+    # The reference archive declares both keys; the author writes the text.
+    assert isinstance(production.release.custody, str) and isinstance(production.release.licence_note, str)
+
+
+def test_every_kind_has_a_meaning_and_the_codebook_lists_them(tmp_path: Path):
+    # The codebook text is built from the vocabulary, so the two sets have to be the same.
+    assert set(KIND_MEANINGS) == set(KINDS)
+    assert all(meaning.strip() and "|" not in meaning for meaning in KIND_MEANINGS.values())
+    _write_ledger(tmp_path)
+    output = build_release(load(_config(tmp_path)), "kinds", rng=random.Random(1)).output
+    lines = {}
+    for line in (output / "open" / "CODEBOOK.md").read_text(encoding="utf-8").splitlines():
+        if line.startswith("| `"):
+            parts = [part.strip(" `") for part in line.strip("|").split(" | ")]
+            lines[(parts[0], parts[1])] = line
+    for key in (("open/activity_kind_year.csv", "activity_kind"), ("request/activities.csv", "activity_kind")):
+        for kind in KINDS:
+            assert f"{kind} ({KIND_MEANINGS[kind]})" in lines[key], (key, kind)
+    assert "unresolved (the row has no kind)" in lines[("open/activity_kind_year.csv", "activity_kind")]
+    request_codebook = (output / "request" / "CODEBOOK.md").read_text(encoding="utf-8")
+    assert f"talk_workshop ({KIND_MEANINGS['talk_workshop']})" in request_codebook
+    # Each record-depth level has its own definition on both columns (P6).
+    for key in (("open/record_depth.csv", "record_depth"), ("request/people.csv", "record_depth")):
+        for phrase in (
+            "1: on a programme roster and nothing more.",
+            "2: a trace of the person's practice is recorded",
+            "3: the record has a link that is not a social-media account, or an active CV source",
+            "4: activity rows extracted from the person's CV are in the record.",
+        ):
+            assert phrase in lines[key], (key, phrase)
+    decision = lines[("open/programme_verdicts.csv", "decision")]
+    for word in ("included:", "adjacent:", "excluded:", "no_public_roster", "planned"):
+        assert word in decision
+    assert "registry's recorded reason" in lines[("open/programme_verdicts.csv", "f1_purpose")]
+    assert "| F3 |" in lines[("open/programme_verdicts.csv", "f3_korea")]
+    assert "A translation, not the record" in lines[("open/programme_verdicts.csv", "f3_korea_en")]
+    editions = {column: lines[("open/editions.csv", column)] for column in ("n_people", "partial", "declared_size")}
+    assert "suppressed when the count is under k" in editions["n_people"]
+    assert "names only some of the participants" in editions["partial"]
+    assert "teams or works" in editions["declared_size"]
+    # A kind added to the vocabulary without a meaning stops the build instead of shipping undefined.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(release, "KINDS", (*KINDS, "example_new_kind"))
+        with pytest.raises(ReleaseError, match="no meaning for the activity kind example_new_kind"):
+            release._kind_values()
+
+
+FAKE_DOCUMENTS = {
+    "RULES.md": "# Rules\n\nExample rule text with a tab\tand no final newline",
+    "CAREER.md": "# Career\r\n\r\nD1 to D5, with Windows line ends.\r\n",
+    "EXPLORE.md": "# Explore\n\nR1 and R2.\n",
+    "RELEASE.md": "# Release\n\nREL-GEO.\n",
+    "EVALUATION.md": "# Evaluation\n\n예시 문서.\n",
+}
+
+
+def _fake_docs(tmp_path: Path, names: tuple[str, ...] = tuple(FAKE_DOCUMENTS)) -> Path:
+    docs = tmp_path / "checkout" / "docs"
+    docs.mkdir(parents=True)
+    for name in names:
+        (docs / name).write_bytes(FAKE_DOCUMENTS[name].encode("utf-8"))
+    return docs
+
+
+def test_rule_documents_are_copied_unchanged_listed_and_named_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _write_ledger(tmp_path)
+    docs = _fake_docs(tmp_path)
+    monkeypatch.setattr(release, "_source_checkout_docs", lambda: docs)
+    monkeypatch.setattr(release, "_git_output", _fake_git(""))
+    config = load(_config(tmp_path, 'repository_url = "https://example.org/archive"'))
+    output = build_release(config, "docs", rng=random.Random(1)).output
+    manifest = json.loads((output / "open" / "MANIFEST.json").read_text(encoding="utf-8"))
+    for name, text in FAKE_DOCUMENTS.items():
+        copied = (output / "open" / name).read_bytes()
+        assert copied == text.encode("utf-8") == (docs / name).read_bytes()
+        assert manifest["files"][f"open/{name}"] == {"sha256": hashlib.sha256(copied).hexdigest()}
+        assert not (output / "request" / name).exists()
+    assert "RULES.md, CAREER.md, EXPLORE.md, RELEASE.md, EVALUATION.md" in manifest["note"]
+    assert "AGPL-3.0-only" in manifest["note"] and "Not copied" not in manifest["note"]
+    readme = (output / "open" / "README.md").read_text(encoding="utf-8")
+    assert (
+        "`RULES.md`, `CAREER.md`, `EXPLORE.md`, `RELEASE.md` and `EVALUATION.md` are copies of the software's "
+        "rule documents at the build commit and keep the software's licence (AGPL-3.0-only); the dataset "
+        "licence does not apply to them."
+    ) in readme
+    for tier in ("open", "request"):
+        codebook = (output / tier / "CODEBOOK.md").read_text(encoding="utf-8")
+        copies = codebook.index("The open record holds copies of the software's rule documents")
+        permalink = codebook.index(f"Rule ids point at https://example.org/archive/blob/{COMMIT}/docs/RULES.md")
+        # The copies are named first and the commit permalink is kept.
+        assert copies < permalink
+        assert "`RULES.md` (the rule ids), `CAREER.md` (D1–D5), `EXPLORE.md` (R1–R2)" in codebook
+        assert "`RELEASE.md` (REL-GEO and the CV weight, IPW) and `EVALUATION.md`" in codebook
+    # Without copies the pointer is the sentence it was.
+    assert release._rules_pointer("https://example.org/archive", COMMIT).startswith("Rule ids point at https://")
+    assert release._rules_pointer("", "", ["RULES.md"]).startswith(
+        "The open record holds copies of the software's rule documents, where the rule ids are defined: "
+        "`RULES.md` (the rule ids). Rule ids point at docs/RULES.md"
+    )
+
+
+def test_a_missing_rule_document_is_skipped_and_named_in_the_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _write_ledger(tmp_path)
+    # No checkout at all: an installed package. Nothing is copied and the note says so.
+    output = build_release(load(_config(tmp_path)), "installed", rng=random.Random(1)).output
+    manifest = json.loads((output / "open" / "MANIFEST.json").read_text(encoding="utf-8"))
+    assert not any((output / "open" / name).exists() for name in release.RULE_DOCUMENTS)
+    assert "Not copied" in manifest["note"]
+    assert all(f"docs/{name}" in manifest["note"] for name in release.RULE_DOCUMENTS)
+    readme = (output / "open" / "README.md").read_text(encoding="utf-8")
+    assert "rule documents" not in readme
+    assert "The open record holds copies" not in (output / "open" / "CODEBOOK.md").read_text(encoding="utf-8")
+    # A checkout with two of the five: those two are copied and named, the rest are named as missing.
+    docs = _fake_docs(tmp_path, ("RULES.md", "EXPLORE.md"))
+    monkeypatch.setattr(release, "_source_checkout_docs", lambda: docs)
+    output = build_release(load(_config(tmp_path)), "partial-docs", rng=random.Random(1)).output
+    manifest = json.loads((output / "open" / "MANIFEST.json").read_text(encoding="utf-8"))
+    assert sorted(name for name in release.RULE_DOCUMENTS if (output / "open" / name).exists()) == ["EXPLORE.md", "RULES.md"]
+    assert "bytes unchanged, under its licence (AGPL-3.0-only): RULES.md, EXPLORE.md." in manifest["note"]
+    assert "docs/CAREER.md, docs/RELEASE.md, docs/EVALUATION.md." in manifest["note"]
+    readme = (output / "open" / "README.md").read_text(encoding="utf-8")
+    assert "`RULES.md` and `EXPLORE.md` are copies of the software's rule documents" in readme
+    assert "`CAREER.md`" not in readme
+    codebook = (output / "open" / "CODEBOOK.md").read_text(encoding="utf-8")
+    assert "`RULES.md` (the rule ids) and `EXPLORE.md` (R1–R2). Rule ids point at docs/RULES.md" in codebook
+
+
+def test_a_copied_rule_document_is_scanned_like_every_open_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _write_ledger(tmp_path)
+    docs = _fake_docs(tmp_path)
+    monkeypatch.setattr(release, "_source_checkout_docs", lambda: docs)
+    # The name scan skips a line that names the configured creator (a citation line), and the
+    # default family name is "Example", so this build has a creator the test lines do not name.
+    config = load(_config(tmp_path, 'creator_family = "Curator"\ncreator_given = "Sample"'))
+    (docs / "RELEASE.md").write_text("# Release\n\nAn id such as GY-000000 is refused.\n", encoding="utf-8")
+    with pytest.raises(ReleaseError, match="REL-GEO: open/RELEASE.md contains a person id"):
+        build_release(config, "doc-id", rng=random.Random(1))
+    (docs / "RELEASE.md").write_text(FAKE_DOCUMENTS["RELEASE.md"], encoding="utf-8")
+    (docs / "RULES.md").write_text("# Rules\n\nA rule that names Example Person 03.\n", encoding="utf-8")
+    # The copies are the software's own published text, not derived from the register, so the
+    # name-token scan does not read them. The identifier scan above and the hidden-name scan below do.
+    build_release(config, "doc-name", rng=random.Random(1))
+    assert (config.data / "release" / "doc-name" / "open" / "RULES.md").is_file()
+    (docs / "RULES.md").write_text(f"# Rules\n\nA rule that names {HIDDEN_EN}.\n", encoding="utf-8")
+    with pytest.raises(ReleaseError, match="a hidden name is in the release"):
+        build_release(config, "doc-hidden", rng=random.Random(1))
+    for version in ("doc-id", "doc-hidden"):
+        assert not (config.data / "release" / version).exists()
+
+
+def test_the_rule_documents_of_this_checkout_pass_the_open_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The five documents as they are in this repository can be deposited with a fictitious build.
+
+    docs/RELEASE.md describes the person-id pattern in words for this reason:
+    a literal id in it would stop every build that copies it (REL-GEO).
+    """
+    docs = ROOT / "docs"
+    for name in release.RULE_DOCUMENTS:
+        assert (docs / name).is_file(), name
+    monkeypatch.undo()
+    monkeypatch.setattr(release, "_git_output", lambda arguments, cwd: None)
+    assert release._source_checkout_docs() == docs
+    _write_ledger(tmp_path)
+    output = build_release(load(_config(tmp_path)), "real-docs", rng=random.Random(1)).output
+    for name in release.RULE_DOCUMENTS:
+        assert (output / "open" / name).read_bytes() == (docs / name).read_bytes()
+    texts = {name: (docs / name).read_text(encoding="utf-8") for name in release.RULE_DOCUMENTS}
+    assert open_person_level_leaks({}, texts) == []

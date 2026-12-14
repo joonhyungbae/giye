@@ -174,6 +174,11 @@ class ReleaseSettings:
     reports) is written under the ``stats.json`` key ``judgements``.
     ``title`` is the dataset's one title: the Zenodo metadata, ``CITATION.cff``,
     the README citation and the ``LICENSE`` line all use it.
+    ``custody`` and ``licence_note`` are the archive's own statements, copied
+    into the README as they are: who keeps the request files and what happens
+    to them (section "Distribution"), and the stated reason for the licence
+    (section "Rights, licence and credits"). Empty writes nothing: the
+    package has no default text for either.
     """
 
     open_names: bool = False
@@ -185,6 +190,9 @@ class ReleaseSettings:
     # Relative to the data directory, not to the config file. Empty omits the column.
     ipw_path: str = ""
     ipw_method: str = ""
+    # The archive's own README paragraphs. Empty adds no paragraph.
+    custody: str = ""
+    licence_note: str = ""
     # Relative to the data directory. Empty writes no ``judgements`` key.
     judgements_path: str = ""
     # The wording CITATION.cff carried before the title became a setting (2026-12-14).
@@ -396,6 +404,8 @@ RELEASE_KEYS = frozenset(
         "site_url",
         "ipw_path",
         "ipw_method",
+        "custody",
+        "licence_note",
         "judgements_path",
         "title",
         "doi",
@@ -650,6 +660,8 @@ def _release_settings(root: Path, table: dict, publish_site_url: str) -> Release
         site_url=site_url.rstrip("/"),
         ipw_path=_release_data_path(table, "ipw_path"),
         ipw_method=str(table.get("ipw_method", "") or ""),
+        custody=_release_text(table, "custody", ""),
+        licence_note=_release_text(table, "licence_note", ""),
         judgements_path=_release_data_path(table, "judgements_path"),
         title=_release_title(table),
         doi=_release_doi(table),

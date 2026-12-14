@@ -64,6 +64,33 @@ KINDS = (
     "other",
 )
 
+# One phrase per kind, for a reader who meets the code without this module (the
+# release codebook is generated from it). The wording follows what K1 puts in
+# each kind: an exhibition line that says neither solo nor group is a group
+# exhibition (K1s), a grant and a scholarship are funding, a holding is a
+# collection. A kind without a phrase fails ``tests/test_release.py``, so the
+# vocabulary cannot grow without its definition.
+KIND_MEANINGS = {
+    "solo_exhibition": "a solo exhibition",
+    "group_exhibition": "a group exhibition, or an exhibition line that says neither solo nor group",
+    "screening": "a screening of a work",
+    "performance": "a performance",
+    "festival": "taking part in a festival",
+    "online_release": "a work released online",
+    "residency": "a residency",
+    "award": "an award or prize",
+    "funding": "a grant, fund or scholarship",
+    "commission": "a commissioned work",
+    "collection": "a work acquired or held by a collection",
+    "talk_workshop": "a talk or workshop",
+    "publication_press": "a publication or press coverage",
+    "education": "education",
+    "teaching": "a teaching post",
+    "employment": "employment",
+    "service": "professional or academic service, such as reviewing or committee work",
+    "other": "an activity that fits none of the other kinds",
+}
+
 CHANNELS = ("activity", "background", "hidden")
 
 # Kinds the activity list never shows once K1 has labelled the row.
