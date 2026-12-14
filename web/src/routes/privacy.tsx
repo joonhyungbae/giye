@@ -131,8 +131,8 @@ function PrivacyPage() {
         <Section title={t("수집 출처", "Sources")}>
           <p className="mt-3">
             {t(
-              "기예가 읽는 출처는 세 가지입니다. 프로그램·주최 기관·언론이 공개한 명단, 본인이 자기 웹사이트에 공개한 CV, /request로 받은 메시지입니다. 수집은 각 호스트의 robots.txt를 따르고, 이용약관이 수집을 금지하는 플랫폼은 건너뜁니다. 수집을 막은 호스트의 명단은 독자가 보는 페이지를 보고 손으로 옮겨 적었습니다.",
-              "Giye reads three kinds of source: rosters published by programmes, organisers and the press; CVs that people published on their own websites; and messages sent through /request. Collection follows each host's robots.txt and skips platforms whose terms forbid collection. Rosters on hosts that disallow collection were transcribed by hand from the pages a reader sees.",
+              "기예가 읽는 출처는 세 가지입니다. 프로그램·주최 기관·언론이 공개한 명단, 본인이 자기 웹사이트에 공개했거나 작가를 소개하는 갤러리·기관이 공개한 CV, /request로 받은 메시지입니다. 수집은 각 호스트의 robots.txt를 따르고, 이용약관이 수집을 금지하는 플랫폼은 건너뜁니다. 수집을 막은 호스트의 명단은 공고와 보도 같은 다른 공개 기록을 보고 손으로 옮겨 적었습니다.",
+              "Giye reads three kinds of source: rosters published by programmes, organisers and the press; CVs published online by the people themselves or by a gallery or institution that presents them; and messages sent through /request. Collection follows each host's robots.txt and skips platforms whose terms forbid collection. Rosters on hosts that disallow collection were transcribed by hand from other public records such as announcements and press.",
             )}
           </p>
         </Section>
@@ -158,8 +158,8 @@ function PrivacyPage() {
         <Section title={t("제3자 제공", "Provision to third parties")}>
           <p className="mt-3">
             {t(
-              "Zenodo(CERN 운영)에 올린 데이터셋에는 프로그램 표, 기관 표, 집계 표가 들어 있고 사람 단위 행은 들어 있지 않습니다. 사람 단위 파일(명단 사실, 이름, 배포판마다 정하는 코드로 묶은 경력 행)은 배준형이 신원을 확인한 연구자에게 요청에 따라 제공하며, 연구자는 비영리 연구에만 쓰기로 한 이용 조건에 서명합니다. 배준형이 모든 요청을 직접 검토합니다.",
-              "The dataset on Zenodo (operated by CERN) holds programme, institution and aggregate tables, with no person-level rows. Person-level files (roster facts, names, and career rows under a per-release code) are provided by the author to identified researchers on request, under signed terms that limit use to non-commercial research. The author reviews every request.",
+              "Zenodo(CERN 운영)에 올린 데이터셋에는 프로그램 표, 기관 표, 집계 표가 들어 있고 사람 단위 행은 들어 있지 않습니다. 사람 단위 파일(명단 사실, 이름, 배포판마다 정하는 코드로 묶은 경력 행)은 배준형이 신원을 확인한 연구자에게 요청에 따라 제공하며, 연구자는 비영리 연구에만 쓰기로 한 이용 조건에 동의합니다. 배준형이 모든 요청을 직접 검토합니다.",
+              "The dataset on Zenodo (operated by CERN) holds programme, institution and aggregate tables, with no person-level rows. Person-level files (roster facts, names, and career rows under a per-release code) are provided by the author to identified researchers on request, under terms that limit use to non-commercial research. The author reviews every request.",
             )}
           </p>
         </Section>
@@ -313,8 +313,8 @@ function PrivacyPage() {
         <Section title={t("데이터셋", "Dataset")}>
           <p className="mt-3">
             {t(
-              "사이트에는 내려받기, 내보내기, API 기능이 없습니다. 사람 단위 행이 없는 표로 이루어진 데이터셋은 Zenodo에 공개합니다. 사람 단위 파일은 연구자가 요청하면 서명한 이용 조건 아래 제공합니다. 여러 사람을 아우르는 응답에는 아래 '첫 화면이 보내는 것'에 적은 항목만 담깁니다. 기록의 제목과 출처 URL 전체는 한 사람씩 제공합니다.",
-              "The site has no download, export or API. A dataset made of tables that contain no person-level rows is deposited on Zenodo. Person-level files are provided to researchers on request under signed terms. A response that covers many people carries only the fields listed under “What one home page load sends” below. A record's title and its full source URL are served one person at a time.",
+              "사이트에는 내려받기, 내보내기, API 기능이 없습니다. 사람 단위 행이 없는 표로 이루어진 데이터셋은 Zenodo에 공개합니다. 사람 단위 파일은 요청한 연구자가 이용 조건에 동의하면 제공합니다. 여러 사람을 아우르는 응답에는 아래 '첫 화면이 보내는 것'에 적은 항목만 담깁니다. 기록의 제목과 출처 URL 전체는 한 사람씩 제공합니다.",
+              "The site has no download, export or API. A dataset made of tables that contain no person-level rows is deposited on Zenodo. Person-level files are provided to researchers on request under a data use agreement. A response that covers many people carries only the fields listed under “What one home page load sends” below. A record's title and its full source URL are served one person at a time.",
             )}
           </p>
         </Section>
