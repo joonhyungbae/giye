@@ -31,6 +31,12 @@ export const site = {
    * `VITE_GIYE_FIELD_EN`.
    */
   fieldEn: vite("VITE_GIYE_FIELD_EN", "Korean media art"),
+  /**
+   * DOI of the published dataset deposit, without the resolver, for example
+   * `10.5281/zenodo.1234567`. Empty when nothing is deposited; /data then names
+   * no record. `VITE_GIYE_DATASET_DOI`.
+   */
+  datasetDoi: vite("VITE_GIYE_DATASET_DOI", ""),
 };
 
 export function contactHref(): string {

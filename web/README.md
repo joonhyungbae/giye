@@ -87,10 +87,13 @@ address are neutral placeholders (`https://example.org`, `contact@example.org`).
 | `VITE_GIYE_CONTACT_EMAIL` | `contact@example.org` |
 | `VITE_GIYE_FIELD_KO` | `미디어아트` |
 | `VITE_GIYE_FIELD_EN` | `Korean media art` |
+| `VITE_GIYE_DATASET_DOI` | empty |
 
 `VITE_GIYE_FIELD_KO` is the name in "한국 … 분야". `VITE_GIYE_FIELD_EN` is the name in "the …
 field". An English name ending in "art" is also used as "artist" / "artists" on the list page
 and the dataset citation title, so the default stays "Korean media artist(s)".
+`VITE_GIYE_DATASET_DOI` is the DOI of a published dataset deposit (for example `10.5281/zenodo.1234567`);
+/data links it where it says the dataset is deposited, and names no record when it is empty.
 
 `public/robots.txt` names `https://giye.org/sitemap.xml` and disallows the same training and
 bulk crawlers the scrape guard refuses. The sitemap route itself uses the request origin.

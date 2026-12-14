@@ -45,8 +45,26 @@ function DataPage() {
           </h1>
           <p className="max-w-xl leading-7 text-muted-foreground">
             {t(
-              "기예의 기록은 이 웹사이트에서 읽을 수 있습니다. 사이트를 크롤러·스크립트로 자동 수집하거나 대량 복제·재배포하는 것은 허용하지 않습니다. 명단 파일을 포함한 데이터셋은 Zenodo에 공개합니다. CV에서 뽑은 경력 행이 연구에 필요하면 이용 약정을 맺고 ",
-              "Giye's records can be read on this website. Automated collection of the site by crawlers or scripts, and bulk copying or redistribution of it, are not permitted. The dataset, with the roster files, is deposited on Zenodo. Researchers who need the career rows drawn from CVs can request them under a data-use agreement by writing to ",
+              "기예의 기록은 이 웹사이트에서 읽을 수 있습니다. 사이트를 크롤러·스크립트로 자동 수집하거나 대량 복제·재배포하는 것은 허용하지 않습니다. 명단 파일을 포함한 데이터셋은 Zenodo에 공개합니다",
+              "Giye's records can be read on this website. Automated collection of the site by crawlers or scripts, and bulk copying or redistribution of it, are not permitted. The dataset, with the roster files, is deposited on Zenodo",
+            )}
+            {/* Why: a reader who meets "Zenodo" needs the record it names; the DOI is
+                set per deployment (VITE_GIYE_DATASET_DOI) and omitted when unset. */}
+            {site.datasetDoi ? (
+              <>
+                {" (DOI "}
+                <a
+                  className="underline decoration-input underline-offset-4 hover:decoration-primary"
+                  href={`https://doi.org/${site.datasetDoi}`}
+                >
+                  {site.datasetDoi}
+                </a>
+                {")"}
+              </>
+            ) : null}
+            {t(
+              ". CV에서 뽑은 경력 행이 연구에 필요하면 이용 약정을 맺고 ",
+              ". Researchers who need the career rows drawn from CVs can request them under a data-use agreement by writing to ",
             )}
             <a
               className="underline decoration-input underline-offset-4 hover:decoration-primary"
