@@ -2,6 +2,16 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.0] - 2026-12-28
+
+The version cited by the revised SoftwareX article. The evaluation in that article (the register on 6 October 2026) was made with 0.1.0.
+
+- Adds `giye release`, which builds a dataset version in two tiers: an open record (programme, institution and aggregate tables, and with `open_roster` the roster facts and names) and a restricted record of pseudonymised CV rows shared under a data-use agreement (docs/RELEASE.md).
+- Leaves out of a release the CV rows read from a kept copy at an address robots.txt now refuses (ROBOTS-WITHHOLD), and holds a new roster namesake of a person hidden by request (WITHDRAW-HOLD).
+- Adds venue rules V4n, V7f, V9u and V12, country and region rules G7 to G11 and G13, the derived fields of K1, and edition-only event patterns in P4 (docs/RULES.md).
+- Adds `giye.career` and `giye.mcp`, a career bundle and a server over it (docs/CAREER.md).
+- States in the README and docs/DEPLOY.md that roster files can be deposited openly while CV rows are shared on request.
+
 ## [0.1.0] - 2026-10-07
 
 First version of the package: a data-free toolkit that builds a provenance-first person register of a creative field from public programme rosters and CVs, and the website that serves it.

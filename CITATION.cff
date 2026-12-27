@@ -5,8 +5,8 @@ authors:
   - family-names: Bae
     given-names: Joonhyung
     orcid: "https://orcid.org/0000-0001-5933-4302"
-version: 0.1.0
-date-released: 2026-10-07
+version: 0.2.0
+date-released: 2026-12-28
 abstract: >-
   Giye builds an evidence-gated, provenance-first person register of a creative
   field from public programme rosters and CVs. It keeps the original bytes of
