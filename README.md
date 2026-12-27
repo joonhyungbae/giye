@@ -197,8 +197,9 @@ Identity is two steps. A new roster row joins an existing person only under atta
 ## Data policy
 
 The software publishes websites for reading, not datasets for harvesting: no bulk download and no
-public API. Person-level data are not in this repository and should be shared only on request
-under a data-use agreement. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), "Guarantees".
+public API on the site. No person-level data are in this repository. `giye release` builds a dataset
+in two tiers (docs/RELEASE.md): roster files that repeat what programmes announced can be deposited
+openly, and rows drawn from CVs are shared only on request under a data-use agreement. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), "Guarantees".
 
 ## Status
 
@@ -211,7 +212,7 @@ offline demo, and the web front-end (`web/`). Feature embeddings and cluster des
 
 GNU Affero General Public License v3.0 only (AGPL-3.0-only; see [LICENSE](LICENSE)). Anyone may use, study and change
 the code, including to run their own archive; if you run a modified version as a network service, you must offer its users
-the source of that version under the same licence. The archive's data are not part of the software and are not released.
+the source of that version under the same licence. The archive's data are not part of the software. The reference archive deposits its roster files on Zenodo (https://doi.org/10.5281/zenodo.25159794).
 Reference data used by some rules (e.g. GeoNames) keep their own
 licences and are downloaded separately, except one derived table: the Korean administrative units in
 `src/giye/normalize/data/ko_en/kr_places.tsv` contain data from GeoNames (geonames.org), licensed CC BY 4.0
