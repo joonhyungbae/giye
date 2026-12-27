@@ -24,13 +24,13 @@ import json
 import re
 import unicodedata
 from collections.abc import Callable, Mapping
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 
 from giye.normalize.gazetteer import Gazetteer
 
 # The bound is the machine's local calendar year. UTC would move it across New Year's Eve.
-THIS_YEAR = date.today().year
+THIS_YEAR = datetime.now().astimezone().year
 PRACTICE_TYPES = {
     "solo_exhibition",
     "group_exhibition",
