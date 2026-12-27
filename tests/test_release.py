@@ -46,6 +46,13 @@ from giye.normalize.gazetteer import KR_REGION
 from giye.normalize.kinds import KIND_MEANINGS, KINDS
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# deploy/giye.production.toml points at the maintainer's private copy of the field file (data/ is
+# not in the public repository), so the tests that load it run only where that file exists.
+needs_production_field = pytest.mark.skipif(
+    not (ROOT / "data" / "field" / "field.toml").exists(),
+    reason="the production config needs the private field file",
+)
 _REAL_GIT_OUTPUT = release._git_output
 
 
@@ -758,6 +765,7 @@ def test_restricted_scan_rejects_a_copied_title():
     assert any("title" in reason for reason in reasons)
 
 
+@needs_production_field
 def test_production_config_reads_the_release_table():
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ConfigWarning)
@@ -1986,6 +1994,7 @@ def test_frame_loader_reads_optional_translations_and_partial_editions(tmp_path:
     assert config_path.is_file()
 
 
+@needs_production_field
 def test_readme_copies_the_custody_and_licence_statements_only_when_set(tmp_path: Path):
     _write_ledger(tmp_path)
     plain = build_release(load(_config(tmp_path)), "plain", rng=random.Random(1)).output
@@ -2220,6 +2229,7 @@ def _open_the_roster(config_path: Path) -> Path:
     return config_path
 
 
+@needs_production_field
 def test_open_roster_is_a_boolean_setting_that_defaults_to_false(tmp_path: Path):
     assert ReleaseSettings().open_roster is False
     assert load(_config(tmp_path)).release.open_roster is False
@@ -2637,6 +2647,7 @@ PLAIN_TEXTS = OPEN_ROSTER + "plain_texts = true\n"
 RULE_DOCUMENT_NAMES = ("RULES.md", "CAREER.md", "EXPLORE.md", "RELEASE.md", "EVALUATION.md")
 
 
+@needs_production_field
 def test_plain_texts_is_a_setting_that_defaults_to_false_and_needs_the_open_roster(tmp_path: Path):
     assert ReleaseSettings().plain_texts is False
     assert load(_config(tmp_path)).release.plain_texts is False
