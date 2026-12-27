@@ -30,7 +30,7 @@ from pathlib import Path
 from giye.normalize.gazetteer import Gazetteer
 
 # The bound is the machine's local calendar year. UTC would move it across New Year's Eve.
-THIS_YEAR = date.today().year  # noqa: DTZ011
+THIS_YEAR = date.today().year
 PRACTICE_TYPES = {
     "solo_exhibition",
     "group_exhibition",
