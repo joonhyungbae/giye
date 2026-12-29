@@ -140,8 +140,8 @@ function PrivacyPage() {
         <Section title={t("처리 근거", "Legal basis")}>
           <p className="mt-3">
             {t(
-              "프로그램·주최 기관·언론이나 본인이 공개한 정보는, 그 공개에서 객관적으로 인정되는 동의의 범위 안에서 분야 연구를 위해 별도의 동의 없이 처리합니다(대법원 2016. 8. 17. 선고 2014다235080 판결). 이와 별도로, 이 처리는 분야를 기록하는 개인정보처리자의 정당한 이익에 근거하며(개인정보 보호법 제15조 제1항 제6호), 파일은 그 목적 범위 안에서 연구자에게 제공합니다(같은 법 제17조 제1항 제2호).",
-              "Information that programmes, organisers, the press or the person made public is processed without separate consent for research on the field, within the scope in which consent is objectively recognised from that publication (Supreme Court of Korea, 17 August 2016, 2014Da235080). Independently of that, the processing rests on the controller's legitimate interest in documenting the field (Personal Information Protection Act Art. 15(1)(6)), and files go to researchers within that purpose (Art. 17(1)(2)).",
+              "프로그램·주최 기관·언론이나 본인, 또는 그 사람을 소개하는 갤러리·기관이 공개한 정보는, 그 공개에서 객관적으로 인정되는 동의의 범위 안에서 분야 연구를 위해 별도의 동의 없이 처리합니다(대법원 2016. 8. 17. 선고 2014다235080 판결). 이와 별도로, 이 처리는 분야를 기록하는 개인정보처리자의 정당한 이익에 근거하며(개인정보 보호법 제15조 제1항 제6호), 파일은 그 목적 범위 안에서 연구자에게 제공합니다(같은 법 제17조 제1항 제2호).",
+              "Information that programmes, organisers, the press, the person, or a gallery or institution that presents the person made public is processed without separate consent for research on the field, within the scope in which consent is objectively recognised from that publication (Supreme Court of Korea, 17 August 2016, 2014Da235080). Independently of that, the processing rests on the controller's legitimate interest in documenting the field (Personal Information Protection Act Art. 15(1)(6)), and files go to researchers within that purpose (Art. 17(1)(2)).",
             )}
           </p>
         </Section>
@@ -149,8 +149,8 @@ function PrivacyPage() {
         <Section title={t("보유 기간과 파기", "Retention and destruction")}>
           <p className="mt-3">
             {t(
-              "기록은 기록부를 운영하는 동안 보유합니다. 삭제 요청을 받은 기록은 사이트에서 바로 내리고, 이후 데이터셋 버전에서 뺍니다. 그 기록의 원장 행은 요청을 되돌릴 수 있도록 공개하지 않는 곳에 따로 두며, 파기를 요청하면 파기합니다. 이미 연구자에게 제공한 사본은 연구자가 서명한 이용 조건에 따라 삭제합니다. Zenodo에 올라간 이전 데이터셋 버전에 그 기록이 있으면 배준형이 Zenodo에 그 버전의 철회를 요청합니다. 다른 사람이 이미 내려받은 공개 데이터셋 사본은 회수할 수 없습니다.",
-              "Records are kept while the register runs. A withdrawal request removes the record from the site at once and from later dataset versions. The ledger rows behind a withdrawal are kept apart, unpublished, so the request can be reversed, and are destroyed on request. Copies already given to researchers are deleted under the terms the researchers signed. Where an earlier dataset version on Zenodo holds the record, the author asks Zenodo to withdraw that version. Copies of the open dataset that others have already downloaded cannot be recalled.",
+              "기록은 기록부를 운영하는 동안 보유합니다. 삭제 요청을 받은 기록은 요청을 처리하는 대로 사이트에서 내리고, 이후 데이터셋 버전에서 뺍니다. 그 기록의 원장 행은 요청을 되돌릴 수 있도록 공개하지 않는 곳에 따로 두며, 파기를 요청하면 백업 사본과 함께 파기합니다. 이때 식별자, 이름, 숨김 상태는 남깁니다. 같은 이름이 새 명단에 나왔을 때 그 기록을 보류하고 공개하지 않기 위해서입니다. 이 항목도 요청하면 파기합니다. 다른 사람도 함께 실린 명단 페이지의 보관본은 그 사람들의 근거로 남습니다. 이미 연구자에게 제공한 사본은 연구자가 서명한 이용 조건에 따라 삭제합니다. Zenodo에 올라간 이전 데이터셋 버전에 그 기록이 있으면 배준형이 Zenodo에 그 버전의 철회를 요청합니다. 다른 사람이 이미 내려받은 공개 데이터셋 사본은 회수할 수 없습니다.",
+              "Records are kept while the register runs. A withdrawal request removes the record from the site as soon as the request is handled, and from later dataset versions. The ledger rows behind a withdrawal are kept apart, unpublished, so the request can be reversed, and are destroyed on request together with their backup copies. The identifier, the name and the hidden status are then kept, so that a new roster entry under the same name is held and not published. That entry is destroyed too on request. Kept copies of roster pages that also list other people stay as evidence for those people. Copies already given to researchers are deleted under the terms the researchers signed. Where an earlier dataset version on Zenodo holds the record, the author asks Zenodo to withdraw that version. Copies of the open dataset that others have already downloaded cannot be recalled.",
             )}
           </p>
         </Section>
@@ -193,8 +193,8 @@ function PrivacyPage() {
                   </td>
                   <td className="py-2">
                     {t(
-                      "서버는 서울에 있습니다. 사이트와 요청 메시지를 보관합니다.",
-                      "The server is located in Seoul, Korea. It stores the site and request messages.",
+                      "서버는 서울에 있습니다. 사이트와 요청 메시지를 보관하고, 원장과 보관한 원본의 비공개 백업을 둡니다. 백업은 외부에 제공되지 않습니다.",
+                      "The server is located in Seoul, Korea. It stores the site and request messages, and a private backup of the ledger and the kept originals, which is never served.",
                     )}
                   </td>
                 </tr>
